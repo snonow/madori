@@ -8,7 +8,6 @@ import argparse, json, re, struct
 from pathlib import Path
 import numpy as np, trimesh
 from pyproj import Transformer
-from shapely import contains_xy
 from shapely.geometry import LineString, Point, Polygon, shape
 from shapely.ops import unary_union
 
