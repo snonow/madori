@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { effectFor, kelvinToRgb, hsToRgb, createRegistry } from '../core.js';
+import { createMock } from '../mock.js';
+
+const close = (a, b, eps = 0.02) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= eps, `${a} vs ${b}`));
+
+test('kelvin: warm is red-heavy, daylight is neutral, cool is blue-heavy', () => {
+  const [r, g, b] = kelvinToRgb(2000);
+  assert.ok(r === 1 && g < r && b < g);
+  close(kelvinToRgb(6500), [1, 1, 1], 0.03);
+  const [r2, , b2] = kelvinToRgb(10000);
+  assert.ok(b2 === 1 && r2 < b2);
+  close(kelvinToRgb(2700), [1, 0.69, 0.35], 0.05);
+});
+
+test('hs to rgb', () => {
+  close(hsToRgb([0, 100]), [1, 0, 0]);
+  close(hsToRgb([120, 100]), [0, 1, 0]);
+  close(hsToRgb([240, 0]), [1, 1, 1]);
+});
+
+test('light effect', () => {
+  const L = { effect: 'light' };
+  assert.deepEqual(effectFor({ id: 'light.example_a', state: 'off', attributes: {} }, L), { on: false, intensity: 0, rgb: [1, 1, 1] });
+  assert.equal(effectFor({ id: 'x', state: 'on', attributes: {} }, L).intensity, 1);
+  assert.equal(effectFor({ id: 'x', state: 'on', attributes: { brightness: 51 } }, L).intensity, 0.2);
+  close(effectFor({ id: 'x', state: 'on', attributes: { rgb_color: [255, 0, 51] } }, L).rgb, [1, 0, 0.2]);
+  close(effectFor({ id: 'x', state: 'on', attributes: { hs_color: [0, 100] } }, L).rgb, [1, 0, 0]);
+  const warm = effectFor({ id: 'x', state: 'on', attributes: { color_mode: 'color_temp', color_temp_kelvin: 2200 } }, L);
+  assert.ok(warm.rgb[0] > warm.rgb[2]);
+});
+
+test('sensor effects', () => {
+  const motion = { id: 'binary_sensor.example_motion', state: 'on', attributes: {} };
+  assert.deepEqual(effectFor(motion, { effect: 'presence' }), { present: true });
+  assert.deepEqual(effectFor(motion, { effect: 'glow', params: { rgb: [0, 1, 0] } }), { on: true, intensity: 1, rgb: [0, 1, 0] });
+  assert.deepEqual(effectFor({ id: 's', state: '21.5', attributes: { unit_of_measurement: '°C' } }, { effect: 'label' }), { text: '21.5 °C' });
+  assert.throws(() => effectFor(motion, { effect: 'nope' }));
+});
+
+test('mock source: subscribe, act, unsubscribe', async () => {
+  const m = createMock();
+  const seen = [];
+  const off = m.subscribe((ts) => seen.push(...ts));
+  assert.equal(seen.length, 4);
+  await m.act('light.example_lamp', 'turn_on', { brightness_pct: 50, hs_color: [0, 100] });
+  const lamp = seen.at(-1);
+  assert.equal(lamp.state, 'on');
+  assert.equal(lamp.attributes.brightness, 128);
+  await m.act('light.example_lamp', 'toggle');
+  assert.equal(seen.at(-1).state, 'off');
+  off();
+  await m.act('light.example_lamp', 'toggle');
+  assert.equal(seen.at(-1).state, 'off');
+  await assert.rejects(m.act('light.example_nope', 'toggle'));
+});
+
+test('registry: bound things only, act routes to owner', async () => {
+  const m = createMock();
+  const reg = createRegistry([m], { 'light.example_lamp': { effect: 'light' }, 'sensor.example_temperature': { effect: 'label' } });
+  const out = [];
+  reg.subscribe((e) => out.push(e));
+  assert.deepEqual(Object.keys(out[0]).sort(), ['light.example_lamp', 'sensor.example_temperature']);
+  await reg.act('light.example_lamp', 'turn_on');
+  assert.equal(out.at(-1)['light.example_lamp'].on, true);
+});
