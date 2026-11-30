@@ -1,0 +1,9 @@
+# CC0 PBR textures from Poly Haven (https://polyhaven.com/license, CC0 1.0), fetched by id at bake time
+# into ~/.cache/madori. Textures are never committed. px: size the maps are scaled to before export.
+plaster:  {id: beige_wall_001,          px: 1024}
+parquet:  {id: herringbone_parquet,     px: 1024}
+tile:     {id: long_white_tiles,        px: 512}
+sofa:     {id: rough_linen,             px: 512}
+bed:      {id: cotton_jersey,           px: 512}
+wood:     {id: oak_veneer_01,           px: 512}
+laminate: {id: washed_grey_oak_veneer,  px: 512}

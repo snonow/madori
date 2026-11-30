@@ -1,0 +1,41 @@
+# Madori sample: a FICTIONAL small flat. Units are cm, x right, y forward, z up, origin at a corner.
+# Minimal schema (all keys below are read by bake/madori_bake.py; materials are listed in bake/assets.yaml):
+#   height, wall      room height and wall thickness
+#   rooms[]           id, name, rect [x, y, width, depth], floor material (parquet | tile)
+#   walls[]           [x0, y0, x1, y1] centre line, axis aligned
+#   doors[]/windows[] at [x, y] on a wall centre line, w width, h height, sill (windows only)
+#   furniture[]       id, kind (sofa table bed nightstand wardrobe counter plant), at [x, y] footprint centre, size [w, d, h]
+#   lamps[]           id, at [x, y, z], kelvin, fixture (globe | spot | shade); entity is a placeholder binding
+#   camera            at / look [x, y, z] for the first view and the reference render
+height: 250
+wall: 10
+rooms:
+  - {id: living,  name: Living room, rect: [0, 0, 400, 300],   floor: parquet}
+  - {id: kitchen, name: Kitchen,     rect: [400, 0, 250, 300], floor: tile}
+  - {id: bedroom, name: Bedroom,     rect: [0, 300, 650, 250], floor: parquet}
+walls:
+  - [0, 0, 650, 0]
+  - [650, 0, 650, 550]
+  - [650, 550, 0, 550]
+  - [0, 550, 0, 0]
+  - [400, 0, 400, 300]
+  - [0, 300, 650, 300]
+doors:
+  - {at: [320, 300], w: 90, h: 205}
+  - {at: [400, 200], w: 90, h: 205}
+windows:
+  - {at: [200, 0],   w: 160, sill: 90, h: 130}
+  - {at: [325, 550], w: 140, sill: 90, h: 130}
+furniture:
+  - {id: sofa,       kind: sofa,       at: [150, 238], size: [200, 90, 80]}
+  - {id: table,      kind: table,      at: [150, 120], size: [110, 60, 42]}
+  - {id: counter,    kind: counter,    at: [535, 35],  size: [220, 60, 90]}
+  - {id: bed,        kind: bed,        at: [450, 440], size: [160, 200, 50]}
+  - {id: nightstand, kind: nightstand, at: [560, 340], size: [40, 40, 50]}
+  - {id: wardrobe,   kind: wardrobe,   at: [65, 520],  size: [120, 50, 210]}
+  - {id: plant,      kind: plant,      at: [365, 265], size: [40, 40, 120]}
+lamps:
+  - {id: living_ceiling, at: [150, 150, 225], kelvin: 2700, fixture: globe, entity: light.example_living_ceiling}
+  - {id: kitchen_spot,   at: [525, 150, 245], kelvin: 4000, fixture: spot,  entity: light.example_kitchen_spot}
+  - {id: bedside,        at: [560, 340, 62],  kelvin: 2700, fixture: shade, entity: light.example_bedside}
+camera: {at: [25, 30, 150], look: [260, 210, 75]}

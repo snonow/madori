@@ -1,0 +1,9 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run yamllint -d relaxed examples
+      - run: python3 -m py_compile bake/madori_bake.py
