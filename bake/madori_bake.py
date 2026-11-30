@@ -5,6 +5,14 @@
 
 Run by uv it parses the yaml, fetches the CC0 textures of bake/assets.yaml and calls `blender -b -P` on itself;
 run by Blender it builds the flat, bakes the light maps and exports.
+Optional yaml keys for real homes (all default to the old behaviour):
+  walls[]     a 5th item is that wall's thickness in cm (default `wall`)
+  furniture[] rot (deg about z, around the footprint centre) turns parametric pieces too; kind `block` is a plain box with
+              `material:` (a preset or texture name), for sinks, mats, curtains
+  lamps[]     lumens (default 800; 800 lm = 200 Blender watts), beam (deg: a spot cone, the lumens are focused into it)
+  presets     name: [sRGB hex, roughness, metallic?] plain materials of your own
+  finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> a preset or an assets.yaml texture
+  exposure    multiplier on the automatic exposure (the all-on median is capped so a bright flat is not blown out)
 Output glb: PBR materials on UV0 (real-world scale), one lightmap UV (UV1), named lamp/fixture nodes, and the light
 maps and the reflection probe as embedded images indexed in asset.extras.madori.
 """
@@ -21,6 +29,8 @@ except ImportError:
 # (MADORI_SIZE / MADORI_SAMPLES shrink a bake for quick layout checks.) Default look: an early evening, dusk sky, lamps on.
 SIZE, SAMPLES = int(os.environ.get("MADORI_SIZE", 2048)), int(os.environ.get("MADORI_SAMPLES", 128))
 BASE_SKY, DAY, SUN, SKY = 0.05, 0.12, 3, (0.5, 0.6, 0.9)
+EXPOSURE, MAX_MEDIAN = 2.6, 0.45  # radiance -> display, calibrated on examples/sample-flat.yaml (four 800 lm lamps); brightest median allowed
+WATTS_800 = 200  # Blender watts of an 800 lm lamp
 LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
 
 
@@ -146,7 +156,8 @@ def build():
 
     cfg = json.load(open(sys.argv[-2]))
     out = Path(sys.argv[-1])
-    H, T = cfg["height"], cfg["wall"]
+    H, T0 = cfg["height"], cfg["wall"]
+    T = max([T0] + [w[4] for w in cfg["walls"] if len(w) > 4])  # the ceiling spans the thickest walls
     A = cfg["assets"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bm = bmesh.new()
@@ -159,9 +170,13 @@ def build():
     # plain materials: colour, roughness. The rest comes from the Poly Haven textures.
     PLAIN = {"trim": ("#f3f1ec", 0.35), "ceiling": ("#f4f2ee", 0.9), "ceramic": ("#ece8e1", 0.2), "leaf": ("#3f6b3a", 0.5),
              "metal": ("#9a9a96", 0.3), "ink": ("#33414d", 0.6), "clay": ("#b8714f", 0.7), "brass": ("#b79a62", 0.35)}
+    for k, v in cfg.get("presets", {}).items():  # yaml: name: [colour, roughness, metallic?], a plain material of your own
+        PLAIN[k] = tuple(v)
+    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> a preset or a texture of assets.yaml
     slots = []
 
     def mat(name):
+        name = FIN.get(name, name)
         if name not in slots:
             slots.append(name)
         return slots.index(name)
@@ -203,7 +218,8 @@ def build():
     holes = [dict(o, sill=o.get("sill", 0), door=True) for o in cfg.get("doors", [])] + \
             [dict(o, sill=o.get("sill", 90), door=False) for o in cfg.get("windows", [])]
     glass = []
-    for ax, ay, bx, by in cfg["walls"]:
+    for ax, ay, bx, by, *tw in cfg["walls"]:  # optional 5th item: this wall's thickness (cm)
+        T = tw[0] if tw else T0
         horiz = ay == by
         a0, a1 = sorted((ax, bx) if horiz else (ay, by))
         p = ay if horiz else ax
@@ -371,13 +387,21 @@ def build():
             solid("cone", "leaf", M, cap_ends=True, segments=10, radius1=0.09, radius2=0.0, depth=(h - 25) / 100 * 0.9)
 
     kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed, nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant)
+    kinds["block"] = None  # a plain box of f["material"]
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"] or f["kind"] not in kinds:
             continue  # a model is added after the walls are welded; kind "lamp" exists only as a model
         (x, y), (w, d, h) = f["at"], f["size"]
         ZO[0] = f.get("z", 0)
-        kinds[f["kind"]](x - w / 2, y - d / 2, x + w / 2, y + d / 2, h)
+        old_v = set(bm.verts)
+        if f["kind"] == "block":
+            box(x - w / 2, y - d / 2, 0, x + w / 2, y + d / 2, h, f.get("material", "trim"), min(0.3, h / 4))
+        else:
+            kinds[f["kind"]](x - w / 2, y - d / 2, x + w / 2, y + d / 2, h)
         ZO[0] = 0
+        if f.get("rot"):  # degrees about z around the footprint centre; 0 = front toward -y, as for the models
+            bmesh.ops.rotate(bm, verts=[v for v in bm.verts if v not in old_v], cent=Vector((x, y, 0)) / 100,
+                             matrix=Matrix.Rotation(math.radians(f["rot"]), 3, "Z"))
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # weld the boxes: no cracks, fewer lightmap islands
     bm.normal_update()
@@ -461,9 +485,15 @@ def build():
     bpy.context.scene.collection.objects.link(home)
     sc = bpy.context.scene
     lights = {}
+
+    def watts(l):  # photometric: lumens (default 800, a 60 W bulb) -> Blender watts, 800 lm = 200 W; a beam focuses them
+        w = WATTS_800 * l.get("lumens", 800) / 800
+        return w * 2 / (1 - math.cos(math.radians(l["beam"]) / 2)) if l.get("beam") else w
     for l in cfg["lamps"]:
-        d = bpy.data.lights.new("lamp_" + l["id"], "POINT")
+        d = bpy.data.lights.new("lamp_" + l["id"], "SPOT" if l.get("beam") else "POINT")
         d.energy, d.shadow_soft_size = 0, 0.08
+        if l.get("beam"):  # a spot looks down; its watts are those of a point light, so the lumens are focused by 4 pi / solid angle
+            d.spot_size, d.spot_blend = math.radians(l["beam"]), 0.4
         o = bpy.data.objects.new("lamp_" + l["id"], d)
         o.location = Vector(l["at"]) / 100
         o["id"], o["entity"] = l["id"], l.get("entity", "")
@@ -509,10 +539,9 @@ def build():
             nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
             pbr.append((nt, bsdf, a))
         else:
-            c, r = PLAIN.get(name, ("#b8b4ad", 0.6))
+            c, r, *mt = PLAIN.get(name, ("#b8b4ad", 0.6))
             bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
-            if name == "metal":
-                bsdf.inputs["Metallic"].default_value = 1
+            bsdf.inputs["Metallic"].default_value = mt[0] if mt else 1 if name == "metal" else 0
         tgt = nt.nodes.new("ShaderNodeTexImage")
         nt.nodes.active = tgt
         bake_nodes.append(tgt)
@@ -565,11 +594,12 @@ def build():
 
     LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
     raw, t0 = {}, time.time()
+    lamp = {l["id"]: l for l in cfg["lamps"]}
     for name, lid in [("base", None), ("daylight", None)] + [(l["id"], l["id"]) for l in cfg["lamps"]]:
         sky.inputs["Strength"].default_value = {"base": BASE_SKY, "daylight": 1}.get(name, 0)
         sun.energy = SUN if name == "daylight" else 0
         for k, d in lights.items():
-            d.energy = 200 if k == lid else 0
+            d.energy = watts(lamp[k]) if k == lid else 0
         img = bpy.data.images.new("raw_" + name, SIZE, SIZE, float_buffer=True)
         for n in bake_nodes:
             n.image = img
@@ -579,9 +609,13 @@ def build():
         print(f"baked {name}: {time.time() - t0:.0f} s", flush=True)
     print(f"bake total {SIZE}px x {SAMPLES} samples, {len(raw)} maps: {time.time() - t0:.0f} s", flush=True)
 
-    # shared exposure: median of everything-on; each map is stored as clip(raw / p999) and rescaled by gain
+    # exposure: absolute, so lumens matter (a dim flat stays dim), but never brighter than a median of MAX_MEDIAN with everything on,
+    # so a big bright flat is not blown out; yaml `exposure` scales it (EV taste knob). Each map is stored as clip(raw / p999) and
+    # rescaled by gain.
     tot = sum(a for n, a in raw.items() if n != "daylight") @ LUM
-    k = 0.4 / np.median(tot[tot > 1e-6])
+    med = float(np.median(tot[tot > 1e-6]))
+    k = min(EXPOSURE, MAX_MEDIAN / med) * cfg.get("exposure", 1)
+    print(f"exposure {k:.3g}; everything-on median luminance {k * med:.2f} (0.4 ~ a well lit room, >0.8 is blown out)", flush=True)
 
     def png(name, a, w, h, fmt=LM_FMT, flip=False):
         """8-bit sRGB image of clip(a / p999); returns (bytes, gain)."""
@@ -680,7 +714,7 @@ def build():
     sky.inputs["Strength"].default_value = BASE_SKY + DAY
     sun.energy = SUN * DAY
     for l in cfg["lamps"]:
-        lights[l["id"]].energy, lights[l["id"]].color = 200 * l.get("level", 1), rgbs[l["id"]]
+        lights[l["id"]].energy, lights[l["id"]].color = watts(l) * l.get("level", 1), rgbs[l["id"]]
     r0 = cfg["rooms"][0]["rect"]
     cam.location = Vector(cfg.get("probe", (r0[0] + r0[2] / 2, r0[1] + r0[3] / 2, 130))) / 100
     cam.rotation_euler = (math.pi / 2, 0, -math.pi / 2)
