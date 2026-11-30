@@ -1,22 +1,11 @@
-# CC0 PBR textures from Poly Haven (https://polyhaven.com/license, CC0 1.0), fetched by id at bake time
-# into ~/.cache/madori. Textures are never committed. px: size the maps are scaled to before export.
-plaster:  {id: beige_wall_001,          px: 512}
-parquet:  {id: herringbone_parquet,     px: 1024}
-tile:     {id: long_white_tiles,        px: 512}
-sofa:     {id: rough_linen,             px: 512}
-bed:      {id: cotton_jersey,           px: 512}
-wood:     {id: oak_veneer_01,           px: 512}
-laminate: {id: washed_grey_oak_veneer,  px: 512}
-rug:      {id: wool_boucle,             px: 512}
-
 # CC0 models from Poly Haven (https://polyhaven.com/license, CC0 1.0): the 1k glTF is cached in ~/.cache/madori, never committed.
-# A furniture item with `model: <id>` uses one of these; without it the parametric piece is built.
-models:  # a modern Scandinavian set; Poly Haven has no modern sofa, bed, rug or floor lamp, so those are parametric (bake/madori_bake.py)
-  modern_arm_chair_01:       {licence: CC0-1.0}   # armchair, oak frame
-  modern_coffee_table_01:    {licence: CC0-1.0}   # coffee table, oak and stone
-  side_table_01:             {licence: CC0-1.0}   # bedside table, oak
-  potted_plant_02:           {licence: CC0-1.0}   # plant
-  potted_plant_04:           {licence: CC0-1.0}   # succulent
-  ceramic_vase_01:           {licence: CC0-1.0}   # vase
-  wicker_basket_02:          {licence: CC0-1.0}   # blanket basket
-  hanging_picture_frame_01:  {licence: CC0-1.0}   # wall frame
+# A furniture item with `model: <id>` uses one of these; without it the parametric piece is built (bake/madori_bake.py).
+# Their textures are not used: `paint` is the palette material of the whole model, `parts` overrides it by material name.
+models:  # a modern Scandinavian set; Poly Haven has no modern sofa, bed, rug or floor lamp, so those are parametric
+  modern_arm_chair_01:       {licence: CC0-1.0, paint: wood, parts: {pillow: sofa}}    # armchair, oak frame
+  modern_coffee_table_01:    {licence: CC0-1.0, paint: wood}                           # coffee table
+  side_table_01:             {licence: CC0-1.0, paint: wood}                           # bedside table
+  potted_plant_04:           {licence: CC0-1.0, paint: leaf}                           # succulent
+  ceramic_vase_01:           {licence: CC0-1.0, paint: ceramic}                        # vase
+  wicker_basket_02:          {licence: CC0-1.0, paint: laminate}                       # blanket basket
+  hanging_picture_frame_01:  {licence: CC0-1.0, paint: trim, parts: {artwork: sofa, glass: sofa}}  # wall frame

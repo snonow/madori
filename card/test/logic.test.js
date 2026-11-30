@@ -51,14 +51,25 @@ test('hassOrigin accepts http(s) addresses only and drops path and credentials',
   for (const bad of ['javascript:alert(1)', 'ftp://x', 'nonsense', '']) assert.equal(hassOrigin(bad), null, bad);
 });
 
-import { introKeys, governor, stepDown, smoothstep } from '../../engine/src/util.js';
-test('introKeys: street -> 2.5 m outside the window -> through it -> the room view', () => {
-  const room = { position: [30, 25, 140], target: [230, 200, 65] };
-  const k = introKeys({ position: [200, -3500, -1000], target: [200, 0, 155] }, [200, 0, 155], room);
-  assert.equal(k.length, 4);
-  assert.deepEqual(k[1].position.map(Math.round), [200, -250, 165]); // on the street side of the wall
-  assert.ok(k[2].position[1] > 0, 'past the wall');
-  assert.equal(k[3], room);
+import { dollhouse, isCut, cutHeight, mood, governor, stepDown, smoothstep } from '../../engine/src/util.js';
+test('dollhouse: above the centre at 50 degrees, the whole rectangle in frame', () => {
+  const v = dollhouse([0, 0, 600, 400], [0, 1], { fov: 45, aspect: 2 });
+  assert.deepEqual(v.target, [300, 200, 0]);
+  const d = Math.hypot(...v.position.map((p, i) => p - v.target[i])), r = Math.hypot(600, 400) / 2;
+  assert.ok(Math.abs(Math.asin(v.position[2] / d) * 180 / Math.PI - 50) < 1e-6, 'elevation');
+  assert.ok(v.position[1] < 200 && v.position[0] === 300, 'behind the centre along dir');
+  assert.ok(r / d <= Math.sin(22.5 * Math.PI / 180) + 1e-9, 'fits');
+  assert.equal(Math.round(dollhouse([0, 0, 100, 100], [1, 0]).position[2]), Math.round(450 * Math.sin(50 * Math.PI / 180)), 'never closer than min');
+});
+
+test('isCut: the near walls go down to the cut height, the far wall stays', () => {
+  const s = { dir: [0, -1], box: [0.15, -5.35, 6.35, -0.15], y: 1 }; // flat 0..6.5 x 0..-5.5 (three z), camera at +z looking -z
+  assert.ok(isCut([3, 2, -0.05], s), 'near wall above the cut');
+  assert.ok(!isCut([3, 0.5, -0.05], s), 'near wall below the cut');
+  assert.ok(!isCut([3, 2, -5.45], s), 'far wall');
+  assert.ok(!isCut([3, 2, 3], s), 'outside the flat');
+  assert.ok(Math.abs(cutHeight(10, 0, 2.5) - 1) < 1e-9 && Math.abs(cutHeight(1.6, 0, 2.5) - 2.6) < 1e-9, 'cut only from above');
+  assert.deepEqual(mood(-20), { day: 0, night: 1 }); assert.deepEqual(mood(0), { day: 0, night: 0 }); assert.deepEqual(mood(40), { day: 1, night: 0 });
 });
 
 test('governor steps down after 2 s below 30 fps, not on a pause', () => {

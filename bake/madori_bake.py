@@ -3,18 +3,19 @@
 # ///
 """uv run bake/madori_bake.py examples/sample-flat.yaml out/   ->  out/<name>.glb (+ maps, reference render).
 
-Run by uv it parses the yaml, fetches the CC0 textures of bake/assets.yaml and calls `blender -b -P` on itself;
+Run by uv it parses the yaml, fetches the CC0 models of bake/assets.yaml and calls `blender -b -P` on itself;
 run by Blender it builds the flat, bakes the light maps and exports.
+Look ("style A"): flat matte colours, no image textures. `style: {palette: {name: "#hex"}}` recolours any material.
 Optional yaml keys for real homes (all default to the old behaviour):
   walls[]     a 5th item is that wall's thickness in cm (default `wall`)
   furniture[] rot (deg about z, around the footprint centre) turns parametric pieces too; kind `block` is a plain box with
-              `material:` (a preset or texture name), for sinks, mats, curtains
+              `material:` (a palette name), for sinks, mats, curtains; on a model, `material:` paints the whole model
   lamps[]     lumens (default 800; 800 lm = 200 Blender watts), beam (deg: a spot cone, the lumens are focused into it)
-  presets     name: [sRGB hex, roughness, metallic?] plain materials of your own
-  finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> a preset or an assets.yaml texture
+  presets     name: [sRGB hex, roughness, metallic?] materials of your own (style.palette sets the colour only)
+  finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name
   exposure    multiplier on the automatic exposure (the all-on median is capped so a bright flat is not blown out)
-Output glb: PBR materials on UV0 (real-world scale), one lightmap UV (UV1), named lamp/fixture nodes, and the light
-maps and the reflection probe as embedded images indexed in asset.extras.madori.
+Output glb: flat materials (colour, roughness), one light map UV (TEXCOORD_0), named lamp/fixture nodes, and the light
+maps and the reflection probe as embedded WebP images indexed in asset.extras.madori.
 """
 import json
 import os
@@ -44,32 +45,6 @@ def kelvin(t):
     return [(x / max(c)) ** 2.2 for x in c]  # ~sRGB -> linear
 
 
-def fetch(assets):
-    """Poly Haven (CC0) 1k albedo / normal (GL) / roughness by asset id, cached outside git."""
-    import pathlib
-    import urllib.request
-    root = pathlib.Path.home() / ".cache" / "madori"
-
-    def get(url):
-        return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "madori-bake"}), timeout=60).read()
-
-    models = assets.pop("models")
-    out = {}
-    for name, a in assets.items():
-        d = root / a["id"]
-        meta = d / "meta.json"
-        if not meta.exists():
-            d.mkdir(parents=True, exist_ok=True)
-            files = json.loads(get(f"https://api.polyhaven.com/files/{a['id']}"))
-            size = json.loads(get(f"https://api.polyhaven.com/info/{a['id']}"))["dimensions"][0] / 1000  # tile size in m
-            for key, k in (("diff", "Diffuse"), ("nor", "nor_gl"), ("rough", "Rough")):
-                (d / f"{key}.jpg").write_bytes(get(files[k]["1k"]["jpg"]["url"]))
-            meta.write_text(json.dumps({"size": size}))
-        out[name] = {"px": a["px"], "dir": str(d), **json.loads(meta.read_text())}
-        out[name] |= {k: f"{d}/{k}.jpg" for k in ("diff", "nor", "rough")}
-    return out, models
-
-
 def fetch_model(mid):
     """Poly Haven 1k glTF (+ its textures) by id; returns the .gltf path."""
     import pathlib
@@ -92,10 +67,9 @@ def drive():
     import yaml
     src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    assets = yaml.safe_load(pathlib.Path(__file__).with_name("assets.yaml").read_text())
+    models = yaml.safe_load(pathlib.Path(__file__).with_name("assets.yaml").read_text())["models"]
     cfg = yaml.safe_load(src.read_text())
-    tex, models = fetch(assets)
-    cfg |= {"name": src.stem, "assets": tex,
+    cfg |= {"name": src.stem, "paint": models,
             "models": {f["model"]: fetch_model(f["model"]) for f in cfg.get("furniture", []) if f.get("model") in models}}
     (out / "scene.json").write_text(json.dumps(cfg))
     subprocess.run(["blender", "-b", "-P", __file__, "--", str(out / "scene.json"), str(out)], check=True)
@@ -103,28 +77,19 @@ def drive():
 
 
 def pack(out, name, maps):
-    """raw.glb -> KTX2 (UASTC normals, ETC1S the rest) + Meshopt -> <name>.glb with the light maps appended to the BIN chunk."""
-    import os
-    import pathlib
+    """raw.glb -> Meshopt -> <name>.glb with the light maps (WebP: no transcoder in the browser) appended to the BIN chunk."""
     import struct
     import subprocess
-    ktx = pathlib.Path.home() / ".local" / "ktx" / "usr"  # toktx from KTX-Software, https://github.com/KhronosGroup/KTX-Software/releases
-    env = os.environ | {"PATH": f"{ktx}/bin:{os.environ['PATH']}", "LD_LIBRARY_PATH": f"{ktx}/lib"}
-    gt = ["npx", "--yes", "@gltf-transform/cli"]
     glb = out / f"{name}.glb"
-    run = lambda *a: subprocess.run([*gt, *a], check=True, env=env)
-    run("uastc", str(out / "raw.glb"), str(out / "n.glb"), "--slots", "normalTexture", "--level", "2", "--zstd", "18")
-    run("etc1s", str(out / "n.glb"), str(out / "c.glb"), "--quality", "160")
-    run("meshopt", str(out / "c.glb"), str(glb), "--quantize-texcoord", "14")
-    for t in ("raw", "n", "c"):
-        (out / f"{t}.glb").unlink()
+    subprocess.run(["npx", "--yes", "@gltf-transform/cli", "meshopt", str(out / "raw.glb"), str(glb), "--quantize-texcoord", "14"], check=True)
+    (out / "raw.glb").unlink()
     b = glb.read_bytes()
     jl = struct.unpack("<I", b[12:16])[0]
     j = json.loads(b[20:20 + jl])
     bl = struct.unpack("<I", b[20 + jl:24 + jl])[0]
     binc = bytearray(b[28 + jl:28 + jl + bl])
     tex_of = {}
-    for n in maps:  # light maps stay WebP/JPEG: KTX2 would block-compress the smooth gradients
+    for n in maps:
         data = (out / f"{n}.{LM_EXT}").read_bytes()
         binc += b"\0" * (-len(binc) % 4)
         j.setdefault("bufferViews", []).append({"buffer": 0, "byteOffset": len(binc), "byteLength": len(data)})
@@ -147,7 +112,6 @@ def pack(out, name, maps):
 
 def build():
     import math
-    import struct
     import time
     from pathlib import Path
     import bmesh
@@ -158,21 +122,25 @@ def build():
     out = Path(sys.argv[-1])
     H, T0 = cfg["height"], cfg["wall"]
     T = max([T0] + [w[4] for w in cfg["walls"] if len(w) > 4])  # the ceiling spans the thickest walls
-    A = cfg["assets"]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bm = bmesh.new()
-    uv0, uv1 = bm.loops.layers.uv.new("UVMap"), bm.loops.layers.uv.new("LM")
 
     def lin(h):
         c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c) + (1,)
 
-    # plain materials: colour, roughness. The rest comes from the Poly Haven textures.
-    PLAIN = {"trim": ("#f3f1ec", 0.35), "ceiling": ("#f4f2ee", 0.9), "ceramic": ("#ece8e1", 0.2), "leaf": ("#3f6b3a", 0.5),
-             "metal": ("#9a9a96", 0.3), "ink": ("#33414d", 0.6), "clay": ("#b8714f", 0.7), "brass": ("#b79a62", 0.35)}
-    for k, v in cfg.get("presets", {}).items():  # yaml: name: [colour, roughness, metallic?], a plain material of your own
+    # style A: flat matte colours (sRGB hex, roughness, metallic). frame/curtain/rail are the parts of walls and openings the viewer
+    # cuts down in the dollhouse view; yaml style.palette recolours, presets add [hex, roughness, metallic?] of your own.
+    PLAIN = {"plaster": ("#f1ece5", 0.85), "ceiling": ("#f1ece5", 0.9), "trim": ("#f6f4f0", 0.6), "frame": ("#f6f4f0", 0.6),
+             "parquet": ("#cdb494", 0.7), "tile": ("#e8ebec", 0.5), "wood": ("#b58a60", 0.7), "laminate": ("#c9a47c", 0.7),
+             "sofa": ("#8da2b8", 0.9), "bed": ("#eee9e2", 0.9), "rug": ("#d9cfc1", 0.95), "curtain": ("#e6e0d7", 0.9),
+             "ceramic": ("#f4f1ec", 0.4), "leaf": ("#9fb09a", 0.8), "ink": ("#6c6b6d", 0.8), "clay": ("#c08a6a", 0.8),
+             "metal": ("#a4a4a8", 0.4, 0.7), "rail": ("#a4a4a8", 0.4, 0.7), "brass": ("#c9a46a", 0.4, 1)}
+    for k, v in cfg.get("presets", {}).items():
         PLAIN[k] = tuple(v)
-    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> a preset or a texture of assets.yaml
+    for k, v in cfg.get("style", {}).get("palette", {}).items():
+        PLAIN[k] = (v,) + PLAIN.get(k, ("", 0.85))[1:]
+    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name
     slots = []
 
     def mat(name):
@@ -262,34 +230,34 @@ def build():
                 l0 = hi
                 for s in sides:  # architrave
                     e0, e1 = face(s, 0, 1.6)  # jambs run into the head: no bevel groove at the joint
-                    along(lo - 7, lo, e0, e1, 0, top + 4, "trim", 0.2)
-                    along(hi, hi + 7, e0, e1, 0, top + 4, "trim", 0.2)
+                    along(lo - 7, lo, e0, e1, 0, top + 4, "frame", 0.2)
+                    along(hi, hi + 7, e0, e1, 0, top + 4, "frame", 0.2)
                     e0, e1 = face(s, 0, 1.7)
-                    along(lo - 7, hi + 7, e0, e1, top, top + 7, "trim", 0.2)
+                    along(lo - 7, hi + 7, e0, e1, top, top + 7, "frame", 0.2)
                 # leaf ajar, hinged at lo, swinging toward +across
                 base, sg = (0, 1) if horiz else (math.pi / 2, -1)
                 M = Matrix.Translation(Vector((lo, p, 0) if horiz else (p, lo, 0)) / 100) @ \
                     Matrix.Rotation(base + sg * math.radians(72), 4, "Z")
-                box(0, -2, 0, h["w"] - 0.5, 2, top - 0.5, "trim", 0.4, M)
+                box(0, -2, 0, h["w"] - 0.5, 2, top - 0.5, "frame", 0.4, M)
             else:
                 e0, e1 = p - 2.5, p + 2.5  # window frame, mullions, sill board, curtains
-                along(lo, lo + 4, e0, e1, h["sill"], top, "trim", 0.15)
-                along(hi - 4, hi, e0, e1, h["sill"], top, "trim", 0.15)
+                along(lo, lo + 4, e0, e1, h["sill"], top, "frame", 0.15)
+                along(hi - 4, hi, e0, e1, h["sill"], top, "frame", 0.15)
                 e0, e1 = p - 2.4, p + 2.4  # bars a hair thinner than the jambs: no coplanar faces
-                along(lo + 2, hi - 2, e0, e1, h["sill"], h["sill"] + 4, "trim", 0.15)
-                along(lo + 2, hi - 2, e0, e1, top - 4, top, "trim", 0.15)
+                along(lo + 2, hi - 2, e0, e1, h["sill"], h["sill"] + 4, "frame", 0.15)
+                along(lo + 2, hi - 2, e0, e1, top - 4, top, "frame", 0.15)
                 if h["w"] >= 100:
-                    along(c - 1.5, c + 1.5, e0, e1, h["sill"], top, "trim", 0.15)
-                along(lo + 2, hi - 2, e0, e1, h["sill"] + 0.62 * h["h"], h["sill"] + 0.62 * h["h"] + 3, "trim", 0.15)
+                    along(c - 1.5, c + 1.5, e0, e1, h["sill"], top, "frame", 0.15)
+                along(lo + 2, hi - 2, e0, e1, h["sill"] + 0.62 * h["h"], h["sill"] + 0.62 * h["h"] + 3, "frame", 0.15)
                 glass.append((horiz, p, lo + 3, hi - 3, h["sill"] + 4, top - 4))
                 for s in sides:
                     e0, e1 = face(s, 0, 6)
-                    along(lo - 5, hi + 5, e0, e1, h["sill"] - 1, h["sill"] + 2.5, "trim", 0.4)
+                    along(lo - 5, hi + 5, e0, e1, h["sill"] - 1, h["sill"] + 2.5, "frame", 0.4)
                     e0, e1 = face(s, 2, 7)
-                    along(lo - 45, lo - 5, e0, e1, 8, H - 12, "bed", 1.5)
-                    along(hi + 5, hi + 45, e0, e1, 8, H - 12, "bed", 1.5)
+                    along(lo - 45, lo - 5, e0, e1, 8, H - 12, "curtain", 1.5)
+                    along(hi + 5, hi + 45, e0, e1, 8, H - 12, "curtain", 1.5)
                     e0, e1 = face(s, 4, 6)
-                    along(lo - 50, hi + 50, e0, e1, H - 14, H - 12, "metal", 0.3)
+                    along(lo - 50, hi + 50, e0, e1, H - 14, H - 12, "rail", 0.3)
         seg(cur, a1 + T / 2, prev)
         spans.append((l0, a1 + T / 2))
         for s in sides:  # skirting
@@ -404,6 +372,10 @@ def build():
                              matrix=Matrix.Rotation(math.radians(f["rot"]), 3, "Z"))
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # weld the boxes: no cracks, fewer lightmap islands
+    twins = {}  # two welded boxes that touch share a face twice: drop both, so a wall cut open by the viewer is hollow, not banded
+    for f in bm.faces:
+        twins.setdefault(frozenset(f.verts), []).append(f)
+    bmesh.ops.delete(bm, geom=[f for fs in twins.values() if len(fs) > 1 for f in fs], context="FACES_ONLY")
     bm.normal_update()
     # bevel the wall's outer corners and opening reveals: convex edges between two plaster faces, not on the floor or ceiling.
     # Done on the welded mesh, so neighbouring pieces keep sharing vertices (no cracks); the lightmap UVs come after.
@@ -413,17 +385,9 @@ def build():
     for f in bmesh.ops.bevel(bm, geom=es, offset=0.005, segments=2, profile=0.5, affect="EDGES")["faces"]:
         f.material_index = pl
     bm.normal_update()
-    for f in bm.faces:  # UV0: box projection in real-world units
-        n = f.normal
-        ax = max(range(3), key=lambda i: abs(n[i]))
-        sz = A[slots[f.material_index]]["size"] if slots[f.material_index] in A else 1.0
-        for lp in f.loops:
-            c = lp.vert.co
-            u, v = (c.y, c.z) if ax == 0 else (c.x, c.z) if ax == 1 else (c.x, c.y)
-            lp[uv0].uv = (u / sz, v / sz)
-
-    def model(path, mid, x0, y0, x1, y1, z, h, rot, MAXTRIS=8000):
-        """Import a Poly Haven glTF, decimate, fit it to the box (x0..x1, y0..y1, z..z+h; cm) and append it to the home mesh."""
+    def model(path, mid, x0, y0, x1, y1, z, h, rot, MAXTRIS=8000, paint=None):
+        """Import a Poly Haven glTF, decimate, fit it to the box (x0..x1, y0..y1, z..z+h; cm), paint it from the palette
+        (assets.yaml `paint`, `parts` by material name; or the item's `material`) and append it to the home mesh."""
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=path)
         new = [o for o in bpy.data.objects if o not in before]
@@ -441,20 +405,8 @@ def build():
                 continue
             ev = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
             ev.transform(o.matrix_world)
-            ev.uv_layers[0].name = "UVMap"
-            keys = []
-            for m in ev.materials:  # model-local slot -> flat-wide slot, with the textures the glTF material points at
-                key = f"{mid}/{m.name}"
-                if key not in A:
-                    b, by = m.node_tree.nodes["Principled BSDF"], {}
-                    for l in m.node_tree.links:  # image behind each socket, looking through Separate Color
-                        src = l.from_node
-                        if src.type == "SEPARATE_COLOR":
-                            src = next(k.from_node for k in m.node_tree.links if k.to_node == src)
-                        if src.type == "TEX_IMAGE":
-                            by[l.to_socket.identifier if l.to_node == b else l.to_node.type] = bpy.path.abspath(src.image.filepath)
-                    A[key] = {"px": 512, "diff": by.get("Base Color"), "nor": by.get("NORMAL_MAP"), "arm": by.get("Roughness")}
-                keys.append(key)
+            p = cfg["paint"][mid]
+            keys = [paint or next((v for k, v in p.get("parts", {}).items() if k in m.name), p["paint"]) for m in ev.materials]
             for pf in ev.polygons:  # flat-wide slot index, kept by from_mesh
                 pf.material_index = mat(keys[pf.material_index])
             bm.from_mesh(ev)
@@ -476,11 +428,15 @@ def build():
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"]:
             (x, y), (w, d, h) = f["at"], f["size"]
-            model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0), f.get("tris", 8000))
+            model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0), f.get("tris", 8000),
+                  f.get("material"))
 
     me = bpy.data.meshes.new("home")
     bm.to_mesh(me)
     bm.free()
+    for u in list(me.uv_layers):  # the models bring their texture UVs: only the light map UV is exported
+        me.uv_layers.remove(u)
+    me.uv_layers.new(name="LM")
     home = bpy.data.objects.new("home", me)
     bpy.context.scene.collection.objects.link(home)
     sc = bpy.context.scene
@@ -505,11 +461,9 @@ def build():
     so.rotation_euler = (math.radians(55), 0, math.radians(20))  # in through the first window
     sc.collection.objects.link(so)
 
-    # one lightmap UV (UV1) for everything; UV0 stays the material projection
+    # one light map UV for everything
     bpy.context.view_layer.objects.active = home
     home.select_set(True)
-    me.uv_layers["UVMap"].active_render = True
-    me.uv_layers.active = me.uv_layers["LM"]
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.005)
@@ -518,30 +472,15 @@ def build():
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(50))
 
-    # materials: albedo only while baking (coloured bounces, no normal-mapped light), PBR maps linked afterwards
-    def image(path, px, colour):
-        im = bpy.data.images.load(path)
-        im.scale(px, px)
-        im.pack()  # the glTF exporter would re-read the 1k file instead of the scaled pixels
-        im.colorspace_settings.name = colour
-        return im
-
-    bake_nodes, pbr = [], []
+    bake_nodes = []
     for name in slots:
         m = bpy.data.materials.new(name)
-        m.use_nodes, m.use_backface_culling = True, "/" not in name  # model leaves and cloth are thin
+        m.use_nodes, m.use_backface_culling = True, True
         nt = m.node_tree
         bsdf = nt.nodes["Principled BSDF"]
-        if name in A and A[name]['diff']:
-            a = A[name]
-            t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = image(a["diff"], a["px"], "sRGB")
-            nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-            pbr.append((nt, bsdf, a))
-        else:
-            c, r, *mt = PLAIN.get(name, ("#b8b4ad", 0.6))
-            bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
-            bsdf.inputs["Metallic"].default_value = mt[0] if mt else 1 if name == "metal" else 0
+        c, r, *mt = PLAIN.get(name, PLAIN["plaster"])
+        bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
+        bsdf.inputs["Metallic"].default_value = mt[0] if mt else 0
         tgt = nt.nodes.new("ShaderNodeTexImage")
         nt.nodes.active = tgt
         bake_nodes.append(tgt)
@@ -637,25 +576,7 @@ def build():
         maps[name] = {"gain": png(name, a, SIZE, SIZE), "texture": name}
     del raw
 
-    # PBR maps, fixtures (emissive shades), glass: made after the bake so they do not block the lamps
-    for nt, bsdf, a in pbr:
-        if a["nor"]:
-            n = nt.nodes.new("ShaderNodeTexImage")
-            n.image = image(a["nor"], a["px"], "Non-Color")
-            nm = nt.nodes.new("ShaderNodeNormalMap")
-            nm.inputs["Strength"].default_value = 0.6
-            nt.links.new(n.outputs["Color"], nm.inputs["Color"])
-            nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
-        r = nt.nodes.new("ShaderNodeTexImage")
-        if a.get("arm"):  # packed ambient occlusion / roughness / metal: roughness is G, metal B
-            r.image = image(a["arm"], a["px"], "Non-Color")
-            sp = nt.nodes.new("ShaderNodeSeparateColor")
-            nt.links.new(r.outputs["Color"], sp.inputs["Color"])
-            nt.links.new(sp.outputs["Green"], bsdf.inputs["Roughness"])
-            nt.links.new(sp.outputs["Blue"], bsdf.inputs["Metallic"])
-        elif "rough" in a:
-            r.image = image(a["rough"], a["px"], "Non-Color")
-            nt.links.new(r.outputs["Color"], bsdf.inputs["Roughness"])
+    # fixtures (emissive shades), glass: made after the bake so they do not block the lamps
     for n in bake_nodes:
         n.id_data.nodes.remove(n)
 
@@ -727,14 +648,15 @@ def build():
     raw_glb = out / "raw.glb"
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.export_scene.gltf(filepath=str(raw_glb), export_format="GLB", export_lights=True, export_extras=True,
-                              export_vertex_color="NONE", export_image_format="JPEG", export_jpeg_quality=95, export_cameras=False)
+                              export_vertex_color="NONE", export_cameras=False)
     # what pack() embeds next to the glb: the images are named, pack() swaps the names for texture indices
     (out / "extras.json").write_text(json.dumps({"madori": {
         "base": dict(maps["base"], level=1, sky=[c * k * BASE_SKY for c in SKY]),
         "daylight": dict(maps["daylight"], level=DAY, sky=[c * k for c in SKY]),
         "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1)) for l in cfg["lamps"]},
         "env": {"texture": "env", "gain": gain},
-        "camera": cfg["camera"], "views": cfg.get("views", {})}}))
+        "camera": cfg["camera"], "views": cfg.get("views", {}),
+        "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"]} for r in cfg["rooms"]]}}))
 
     # reference render, everything on: what the browser should look like
     cam.data.lens = 18

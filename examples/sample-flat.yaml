@@ -1,7 +1,7 @@
 # Madori sample: a FICTIONAL small flat, furnished in a modern Scandinavian set. Units are cm, x right, y forward, z up, origin at a corner.
-# Minimal schema (all keys below are read by bake/madori_bake.py; materials and models are listed in bake/assets.yaml):
+# Minimal schema (all keys below are read by bake/madori_bake.py; models are listed in bake/assets.yaml, docs/schema.md has every key):
 #   height, wall      room height and wall thickness
-#   rooms[]           id, name, rect [x, y, width, depth], floor material (parquet | tile)
+#   rooms[]           id, name (a room of the viewer: tap it to zoom in), rect [x, y, width, depth], floor material (parquet | tile)
 #   walls[]           [x0, y0, x1, y1] centre line, axis aligned
 #   doors[]/windows[] at [x, y] on a wall centre line, w width, h height, sill (windows only)
 #   furniture[]       id, kind, at [x, y] footprint centre, size [w, d, h]; z (cm, on a surface), rot (deg about z), optional
@@ -10,7 +10,8 @@
 #   lamps[]           id, at [x, y, z], kelvin, level (default 1: how bright it is when the page opens), fixture (globe | spot | shade | none),
 #                     entity is a placeholder binding
 #   camera            at / look [x, y, z] for the first view and the reference render
-#   views             optional name: {position, target} camera views the viewer can fly to (the rooms of the UI)
+#   views             optional name: {position, target} extra camera views (the viewer makes an overview and one view per room)
+#   style.palette     optional material name -> "#hex": recolours the flat matte look
 height: 250
 wall: 10
 rooms:
@@ -42,7 +43,7 @@ furniture:
   - {id: armchair,   kind: sofa,       at: [320, 135], size: [72, 76, 82], model: modern_arm_chair_01, rot: -75}
   - {id: basket,     kind: basket,     at: [26, 262],  size: [38, 38, 42], model: wicker_basket_02}
   - {id: floorlamp,  kind: floorlamp,  at: [275, 270], size: [4, 4, 150]}
-  - {id: plant,      kind: plant,      at: [365, 35],  size: [50, 50, 110], model: potted_plant_02, tris: 12000}
+  - {id: plant,      kind: plant,      at: [365, 35],  size: [50, 50, 110]}
   - {id: pendant,    kind: pendant,    at: [150, 150], size: [1, 1, 218]}
   # kitchen
   - {id: counter,    kind: counter,    at: [535, 35],  size: [220, 60, 90]}
@@ -58,8 +59,5 @@ lamps:
   - {id: kitchen_spot,   at: [525, 150, 245], kelvin: 4000, level: 0.55, fixture: spot,  entity: light.example_kitchen_spot}
   - {id: bedside,        at: [580, 515, 92],  kelvin: 2400, level: 0.9,  fixture: shade, entity: light.example_bedside}
 camera: {at: [30, 25, 140], look: [230, 200, 65]}
-views:  # named camera positions for flyTo, shown as rooms in the UI
-  Living:  {position: [30, 25, 140], target: [230, 200, 65]}
-  Sofa:    {position: [260, 40, 120], target: [120, 250, 60]}
-  Kitchen: {position: [430, 285, 165], target: [540, 60, 85]}
-  Bedroom: {position: [250, 320, 160], target: [470, 450, 55]}
+style:
+  palette: {sofa: "#8da2b8"}  # every material has a default (bake/madori_bake.py); this line shows the syntax

@@ -76,8 +76,9 @@ export class MadoriView extends LitElement {
   _tap(e) {
     if (e.target !== e.currentTarget || Math.hypot(e.clientX - this._down?.[0], e.clientY - this._down?.[1]) > 6) return; // a drag orbits, it does not tap
     const r = e.currentTarget.getBoundingClientRect();
-    const id = this._viewer?.pick(e.clientX - r.left, e.clientY - r.top);
+    const x = e.clientX - r.left, y = e.clientY - r.top, id = this._viewer?.pick(x, y);
     if (id) this._openLamp(id);
+    else if (this._viewer?.roomAt) this._fly(this._viewer.roomAt(x, y)); // a tap on a room zooms to it, off the rooms back to the overview
   }
 
   _openLamp(id) { this._k = 3000; this._h = 30; this._open = this._viewer.lamps.find((l) => l.id === id); this.updateComplete.then(() => this.renderRoot.querySelector('.sheet')?.focus({ preventScroll: true })); }

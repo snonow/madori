@@ -57,12 +57,12 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('madori.hass')), null, 'the address was stored before a login');
   assert.ok(!asked.some((u) => new URL(u).hostname === 'attacker.example'), 'the address was contacted on its own');
 
-  // the least policy that works (F1): the KTX2 transcoder (Emscripten embind) calls `new Function`, so 'wasm-unsafe-eval' alone does not do, 'unsafe-eval' stays.
-  // The lab page is one file, hence the inline allowances. Set NARROW=1 to see the transcoder fail without it.
-  const csp = `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'${process.env.NARROW ? '' : " 'unsafe-eval'"}; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'unsafe-inline'`;
+  // the least policy that works (F1, fixed): no 'unsafe-eval' and no workers; 'wasm-unsafe-eval' is the Meshopt decoder. The lab page is one file,
+  // hence the inline allowances.
+  const csp = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'unsafe-inline'";
   const strict = await browser.newPage({ viewport: { width: 800, height: 500 } });
   const violations = [];
-  strict.on('console', (m) => /Content Security Policy|EvalError|unsafe-eval/.test(m.text()) && violations.push(m.text()));
+  strict.on('console', (m) => /Content Security Policy|EvalError|unsafe-eval|Refused/.test(m.text()) && violations.push(m.text()));
   strict.on('pageerror', (e) => violations.push(e.message));
   await strict.route((u) => u.pathname === '/', async (route) => {
     const body = (await (await route.fetch()).text()).replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`);
