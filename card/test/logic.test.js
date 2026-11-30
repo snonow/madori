@@ -70,6 +70,9 @@ test('governor steps down after 2 s below 30 fps, not on a pause', () => {
   for (let t = 0, i = 0; i < 200; i++) h.tick((t += 16)); // 60 fps
   h.tick(10000 + 5000); h.tick(10000 + 5050); // a long pause (render on demand), then one slow frame
   assert.equal(n, 0);
+  n = 0; const slowDevice = governor(() => n++);
+  for (let t = 0, i = 0; i < 9; i++) slowDevice.tick((t += 400)); // 2.5 fps: slow, not idle
+  assert.equal(n, 1);
 });
 
 test('stepDown: post first, then pixel ratio, then stops', () => {

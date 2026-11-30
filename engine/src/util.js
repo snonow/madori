@@ -21,15 +21,16 @@ export function introKeys(street, win, room) {
 /**
  * Quality governor: feed it every drawn frame's timestamp (ms). When the smoothed frame time stays above 1000/minFps
  * for `hold` ms of continuous drawing, it calls onSlow() once and starts over. The viewer renders on demand, so a gap
- * longer than `idle` ms is not a slow frame, it is nobody looking: it resets.
+ * longer than `idle` ms (1.2 s: a 1 fps device still counts as drawing) is nobody looking: it resets.
  */
-export function governor(onSlow, {minFps = 30, hold = 2000, idle = 250} = {}) {
-  let last = 0, ema = 0, slow = 0;
+export function governor(onSlow, {minFps = 30, hold = 2000, idle = 1200} = {}) {
+  let last = 0, ema = 0, slow = 0, primed = false;
   return {
     get fps() {return ema ? 1000 / ema : 0;},
     tick(now) {
       const dt = now - last; last = now;
-      if (dt > idle || dt <= 0) {ema = 0; slow = 0; return;}
+      if (dt > idle || dt <= 0) {ema = slow = 0; primed = false; return;}
+      if (!primed) {primed = true; return;} // the first frame after a pause measures the pause, not the scene
       ema = ema ? ema * 0.9 + dt * 0.1 : dt;
       slow = ema > 1000 / minFps ? slow + dt : 0;
       if (slow >= hold) {slow = 0; ema = 0; onSlow();}
