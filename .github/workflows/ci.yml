@@ -51,7 +51,7 @@ jobs:
         working-directory: engine
       - run: npm ci && npx playwright-core install --with-deps webkit
         working-directory: card
-      - run: BLACK=1 npm run test:webkit
+      - run: npm run test:webkit
         working-directory: card
   exterior:
     runs-on: ubuntu-latest
