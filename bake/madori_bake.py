@@ -18,6 +18,7 @@ except ImportError:
 
 # lightmap px, Cycles samples, weak sky of the base map, default daylight level, sun strength, sky colour
 SIZE, SAMPLES, BASE_SKY, DAY, SUN, SKY = 2048, 128, 0.05, 0.25, 3, (0.6, 0.75, 1.0)
+LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
 
 
 def kelvin(t):
@@ -39,6 +40,7 @@ def fetch(assets):
     def get(url):
         return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "madori-bake"}), timeout=60).read()
 
+    models = assets.pop("models")
     out = {}
     for name, a in assets.items():
         d = root / a["id"]
@@ -51,7 +53,24 @@ def fetch(assets):
                 (d / f"{key}.jpg").write_bytes(get(files[k]["1k"]["jpg"]["url"]))
             meta.write_text(json.dumps({"size": size}))
         out[name] = {"px": a["px"], "dir": str(d), **json.loads(meta.read_text())}
-    return out
+        out[name] |= {k: f"{d}/{k}.jpg" for k in ("diff", "nor", "rough")}
+    return out, models
+
+
+def fetch_model(mid):
+    """Poly Haven 1k glTF (+ its textures) by id; returns the .gltf path."""
+    import pathlib
+    import urllib.request
+    d = pathlib.Path.home() / ".cache" / "madori" / mid
+    if not (d / f"{mid}.gltf").exists():
+        def get(url):
+            return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "madori-bake"}), timeout=120).read()
+        g = json.loads(get(f"https://api.polyhaven.com/files/{mid}"))["gltf"]["1k"]["gltf"]
+        for rel, i in g["include"].items():
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_bytes(get(i["url"]))
+        (d / f"{mid}.gltf").write_bytes(get(g["url"]))
+    return str(d / f"{mid}.gltf")
 
 
 def drive():
@@ -61,9 +80,56 @@ def drive():
     src, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
     assets = yaml.safe_load(pathlib.Path(__file__).with_name("assets.yaml").read_text())
-    cfg = yaml.safe_load(src.read_text()) | {"name": src.stem, "assets": fetch(assets)}
+    cfg = yaml.safe_load(src.read_text())
+    tex, models = fetch(assets)
+    cfg |= {"name": src.stem, "assets": tex,
+            "models": {f["model"]: fetch_model(f["model"]) for f in cfg.get("furniture", []) if f.get("model") in models}}
     (out / "scene.json").write_text(json.dumps(cfg))
     subprocess.run(["blender", "-b", "-P", __file__, "--", str(out / "scene.json"), str(out)], check=True)
+    pack(out, cfg["name"], ["base", "daylight", *[l["id"] for l in cfg["lamps"]], "env"])
+
+
+def pack(out, name, maps):
+    """raw.glb -> KTX2 (UASTC normals, ETC1S the rest) + Meshopt -> <name>.glb with the light maps appended to the BIN chunk."""
+    import os
+    import pathlib
+    import struct
+    import subprocess
+    ktx = pathlib.Path.home() / ".local" / "ktx" / "usr"  # toktx from KTX-Software, https://github.com/KhronosGroup/KTX-Software/releases
+    env = os.environ | {"PATH": f"{ktx}/bin:{os.environ['PATH']}", "LD_LIBRARY_PATH": f"{ktx}/lib"}
+    gt = ["npx", "--yes", "@gltf-transform/cli"]
+    glb = out / f"{name}.glb"
+    run = lambda *a: subprocess.run([*gt, *a], check=True, env=env)
+    run("uastc", str(out / "raw.glb"), str(out / "n.glb"), "--slots", "normalTexture", "--level", "2", "--zstd", "18")
+    run("etc1s", str(out / "n.glb"), str(out / "c.glb"), "--quality", "160")
+    run("meshopt", str(out / "c.glb"), str(glb), "--quantize-texcoord", "14")
+    for t in ("raw", "n", "c"):
+        (out / f"{t}.glb").unlink()
+    b = glb.read_bytes()
+    jl = struct.unpack("<I", b[12:16])[0]
+    j = json.loads(b[20:20 + jl])
+    bl = struct.unpack("<I", b[20 + jl:24 + jl])[0]
+    binc = bytearray(b[28 + jl:28 + jl + bl])
+    tex_of = {}
+    for n in maps:  # light maps stay WebP/JPEG: KTX2 would block-compress the smooth gradients
+        data = (out / f"{n}.{LM_EXT}").read_bytes()
+        binc += b"\0" * (-len(binc) % 4)
+        j.setdefault("bufferViews", []).append({"buffer": 0, "byteOffset": len(binc), "byteLength": len(data)})
+        binc += data
+        j.setdefault("images", []).append({"name": n, "mimeType": f"image/{LM_EXT}", "bufferView": len(j["bufferViews"]) - 1})
+        j.setdefault("textures", []).append({"name": n, "source": len(j["images"]) - 1})
+        tex_of[n] = len(j["textures"]) - 1
+    binc += b"\0" * (-len(binc) % 4)
+    j["buffers"][0]["byteLength"] = len(binc)
+    ex = json.loads((out / "extras.json").read_text())
+    for d in [ex["madori"]["base"], ex["madori"]["daylight"], ex["madori"]["env"], *ex["madori"]["lamps"].values()]:
+        d["texture"] = tex_of[d["texture"]]
+    j["asset"]["extras"] = ex
+    js = json.dumps(j, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    glb.write_bytes(b"glTF" + struct.pack("<III", 2, 28 + len(js) + len(binc), len(js)) + b"JSON" + js
+                    + struct.pack("<I", len(binc)) + b"BIN\0" + binc)
+    print(f"glb {glb.stat().st_size / 1e6:.2f} MB; light maps " + ", ".join(f"{n} {(out / f'{n}.{LM_EXT}').stat().st_size // 1024} KB" for n in maps), flush=True)
 
 
 def build():
@@ -276,10 +342,20 @@ def build():
 
     kinds = dict(sofa=sofa, table=table, bed=bed, nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant)
     for f in cfg.get("furniture", []):
+        if f.get("model") in cfg["models"] or f["kind"] not in kinds:
+            continue  # a model is added after the walls are welded; kind "lamp" exists only as a model
         (x, y), (w, d, h) = f["at"], f["size"]
         kinds[f["kind"]](x - w / 2, y - d / 2, x + w / 2, y + d / 2, h)
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # weld the boxes: no cracks, fewer lightmap islands
+    bm.normal_update()
+    # bevel the wall's outer corners and opening reveals: convex edges between two plaster faces, not on the floor or ceiling.
+    # Done on the welded mesh, so neighbouring pieces keep sharing vertices (no cracks); the lightmap UVs come after.
+    pl, hz = mat("plaster"), H / 100
+    es = [e for e in bm.edges if len(e.link_faces) == 2 and all(f.material_index == pl for f in e.link_faces) and e.is_convex
+          and e.calc_face_angle(0) > 1.0 and not all(abs(v.co.z) < 1e-4 or abs(v.co.z - hz) < 1e-4 for v in e.verts)]
+    for f in bmesh.ops.bevel(bm, geom=es, offset=0.005, segments=2, profile=0.5, affect="EDGES")["faces"]:
+        f.material_index = pl
     bm.normal_update()
     for f in bm.faces:  # UV0: box projection in real-world units
         n = f.normal
@@ -289,6 +365,64 @@ def build():
             c = lp.vert.co
             u, v = (c.y, c.z) if ax == 0 else (c.x, c.z) if ax == 1 else (c.x, c.y)
             lp[uv0].uv = (u / sz, v / sz)
+
+    MAXTRIS = 30000  # models above this are decimated (collapse keeps UVs)
+
+    def model(path, mid, x0, y0, x1, y1, z, h, rot):
+        """Import a Poly Haven glTF, decimate, fit it to the box (x0..x1, y0..y1, z..z+h; cm) and append it to the home mesh."""
+        before = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=path)
+        new = [o for o in bpy.data.objects if o not in before]
+        dg = bpy.context.evaluated_depsgraph_get()
+        tris = sum(len(o.data.polygons) for o in new if o.type == "MESH")  # ~ triangles: glTF meshes are triangulated
+        for o in new:
+            if o.type == "MESH" and tris > MAXTRIS:
+                d = o.modifiers.new("dec", "DECIMATE")
+                d.ratio = MAXTRIS / tris
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get()
+        old_v = set(bm.verts)  # bmesh reuses freed slots: new vertices are not at the end of the list
+        for o in new:
+            if o.type != "MESH":
+                continue
+            ev = bpy.data.meshes.new_from_object(o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
+            ev.transform(o.matrix_world)
+            ev.uv_layers[0].name = "UVMap"
+            keys = []
+            for m in ev.materials:  # model-local slot -> flat-wide slot, with the textures the glTF material points at
+                key = f"{mid}/{m.name}"
+                if key not in A:
+                    b, by = m.node_tree.nodes["Principled BSDF"], {}
+                    for l in m.node_tree.links:  # image behind each socket, looking through Separate Color
+                        src = l.from_node
+                        if src.type == "SEPARATE_COLOR":
+                            src = next(k.from_node for k in m.node_tree.links if k.to_node == src)
+                        if src.type == "TEX_IMAGE":
+                            by[l.to_socket.identifier if l.to_node == b else l.to_node.type] = bpy.path.abspath(src.image.filepath)
+                    A[key] = {"px": 512, "diff": by.get("Base Color"), "nor": by.get("NORMAL_MAP"), "arm": by.get("Roughness")}
+                keys.append(key)
+            for pf in ev.polygons:  # flat-wide slot index, kept by from_mesh
+                pf.material_index = mat(keys[pf.material_index])
+            bm.from_mesh(ev)
+            bpy.data.meshes.remove(ev)
+        vs = [v for v in bm.verts if v not in old_v]
+        bmesh.ops.rotate(bm, verts=vs, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(rot), 3, "Z"))
+        lo = Vector(map(min, zip(*(v.co for v in vs))))
+        hi = Vector(map(max, zip(*(v.co for v in vs))))
+        box_cm = Vector(((x1 - x0) / 100, (y1 - y0) / 100, h / 100))
+        k = Vector(b / max(a, 1e-6) for a, b in zip(hi - lo, box_cm))
+        to = Vector(((x0 + x1) / 200, (y0 + y1) / 200, z / 100))
+        for v in vs:  # centre on the footprint, feet on z
+            c = v.co
+            v.co = Vector(((c.x - (lo.x + hi.x) / 2) * k.x + to.x, (c.y - (lo.y + hi.y) / 2) * k.y + to.y, (c.z - lo.z) * k.z + to.z))
+        for o in new:
+            bpy.data.objects.remove(o)
+        print(f"model {mid}: span {tuple(round(x, 2) for x in hi - lo)} {len(vs)} verts, {tris} tris -> {min(tris, MAXTRIS)}, scale {tuple(round(x, 2) for x in k)}", flush=True)
+
+    for f in cfg.get("furniture", []):
+        if f.get("model") in cfg["models"]:
+            (x, y), (w, d, h) = f["at"], f["size"]
+            model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0))
 
     me = bpy.data.meshes.new("home")
     bm.to_mesh(me)
@@ -319,6 +453,8 @@ def build():
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.005)
+    bpy.ops.uv.average_islands_scale()  # one texel density for the walls and the furniture alike
+    bpy.ops.uv.pack_islands(rotate=True, margin=0.004)
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(50))
 
@@ -326,23 +462,24 @@ def build():
     def image(path, px, colour):
         im = bpy.data.images.load(path)
         im.scale(px, px)
+        im.pack()  # the glTF exporter would re-read the 1k file instead of the scaled pixels
         im.colorspace_settings.name = colour
         return im
 
     bake_nodes, pbr = [], []
     for name in slots:
         m = bpy.data.materials.new(name)
-        m.use_nodes, m.use_backface_culling = True, True
+        m.use_nodes, m.use_backface_culling = True, "/" not in name  # model leaves and cloth are thin
         nt = m.node_tree
         bsdf = nt.nodes["Principled BSDF"]
-        if name in A:
+        if name in A and A[name]['diff']:
             a = A[name]
             t = nt.nodes.new("ShaderNodeTexImage")
-            t.image = image(a["dir"] + "/diff.jpg", a["px"], "sRGB")
+            t.image = image(a["diff"], a["px"], "sRGB")
             nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
             pbr.append((nt, bsdf, a))
         else:
-            c, r = PLAIN[name]
+            c, r = PLAIN.get(name, ("#b8b4ad", 0.6))
             bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
             if name == "metal":
                 bsdf.inputs["Metallic"].default_value = 1
@@ -416,7 +553,7 @@ def build():
     tot = sum(a for n, a in raw.items() if n != "daylight") @ LUM
     k = 0.4 / np.median(tot[tot > 1e-6])
 
-    def png(name, a, w, h, fmt="JPEG", flip=False):
+    def png(name, a, w, h, fmt=LM_FMT, flip=False):
         """8-bit sRGB image of clip(a / p999); returns (bytes, gain)."""
         lum = a @ LUM
         p = float(np.percentile(lum[lum > 1e-6], 99.9)) if (lum > 1e-6).any() else 1.0
@@ -427,27 +564,34 @@ def build():
             rgba = rgba.reshape(h, w, 4)[::-1].reshape(-1, 4)
         im = bpy.data.images.new(name, w, h)
         im.pixels.foreach_set(rgba.ravel())
-        im.filepath_raw, im.file_format = str(out / f"{name}.jpg"), fmt
-        im.save()
-        return (out / f"{name}.jpg").read_bytes(), p * k
+        im.file_format = fmt
+        im.save(filepath=str(out / f"{name}.{LM_EXT}"), quality=LM_Q)
+        return p * k
 
-    pngs, maps = {}, {}
+    maps = {}
     for name, a in raw.items():
-        pngs[name], g = png(name, a, SIZE, SIZE)
-        maps[name] = {"gain": g}
+        maps[name] = {"gain": png(name, a, SIZE, SIZE), "texture": name}
     del raw
 
     # PBR maps, fixtures (emissive shades), glass: made after the bake so they do not block the lamps
     for nt, bsdf, a in pbr:
-        n = nt.nodes.new("ShaderNodeTexImage")
-        n.image = image(a["dir"] + "/nor.jpg", a["px"], "Non-Color")
-        nm = nt.nodes.new("ShaderNodeNormalMap")
-        nm.inputs["Strength"].default_value = 0.6
-        nt.links.new(n.outputs["Color"], nm.inputs["Color"])
-        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+        if a["nor"]:
+            n = nt.nodes.new("ShaderNodeTexImage")
+            n.image = image(a["nor"], a["px"], "Non-Color")
+            nm = nt.nodes.new("ShaderNodeNormalMap")
+            nm.inputs["Strength"].default_value = 0.6
+            nt.links.new(n.outputs["Color"], nm.inputs["Color"])
+            nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
         r = nt.nodes.new("ShaderNodeTexImage")
-        r.image = image(a["dir"] + "/rough.jpg", a["px"], "Non-Color")
-        nt.links.new(r.outputs["Color"], bsdf.inputs["Roughness"])
+        if a.get("arm"):  # packed ambient occlusion / roughness / metal: roughness is G, metal B
+            r.image = image(a["arm"], a["px"], "Non-Color")
+            sp = nt.nodes.new("ShaderNodeSeparateColor")
+            nt.links.new(r.outputs["Color"], sp.inputs["Color"])
+            nt.links.new(sp.outputs["Green"], bsdf.inputs["Roughness"])
+            nt.links.new(sp.outputs["Blue"], bsdf.inputs["Metallic"])
+        elif "rough" in a:
+            r.image = image(a["rough"], a["px"], "Non-Color")
+            nt.links.new(r.outputs["Color"], bsdf.inputs["Roughness"])
     for n in bake_nodes:
         n.id_data.nodes.remove(n)
 
@@ -463,7 +607,9 @@ def build():
         b.inputs["Emission Strength"].default_value = 6
         return m
 
-    for l in cfg["lamps"]:  # fixture_<id>: the visible, emissive part of the lamp
+    for l in cfg["lamps"]:  # fixture_<id>: the visible, emissive part of the lamp ("none": a model is the shade)
+        if l.get("fixture") == "none":
+            continue
         x, y, z = l["at"]
         bg = bmesh.new()
         if l.get("fixture") == "globe":
@@ -511,44 +657,20 @@ def build():
     cam.data.type, cam.data.panorama_type = "PANO", "EQUIRECTANGULAR"
     sc.cycles.samples = 64
     env = render_exr(1024, 512)
-    pngs["env"], gain = png("env", env, 1024, 512, flip=True)
+    gain = png("env", env, 1024, 512, flip=True)
     cam.data.type = "PERSP"
 
-    glb = out / f"{cfg['name']}.glb"
+    raw_glb = out / "raw.glb"
     bpy.ops.object.select_all(action="DESELECT")
-    bpy.ops.export_scene.gltf(filepath=str(glb), export_format="GLB", export_lights=True, export_extras=True,
-                              export_vertex_color="NONE", export_image_format="JPEG", export_jpeg_quality=80,
-                              export_cameras=False)
-
-    # embed the maps: append the images to the BIN chunk and index them from asset.extras.madori
-    b = glb.read_bytes()
-    jl = struct.unpack("<I", b[12:16])[0]
-    j = json.loads(b[20:20 + jl])
-    bl = struct.unpack("<I", b[20 + jl:24 + jl])[0]
-    binc = bytearray(b[28 + jl:28 + jl + bl])
-    tex_of = {}
-    for name, data in pngs.items():
-        binc += b"\0" * (-len(binc) % 4)
-        j.setdefault("bufferViews", []).append({"buffer": 0, "byteOffset": len(binc), "byteLength": len(data)})
-        binc += data
-        j.setdefault("images", []).append({"name": name, "mimeType": "image/jpeg", "bufferView": len(j["bufferViews"]) - 1})
-        j.setdefault("textures", []).append({"name": name, "source": len(j["images"]) - 1})
-        tex_of[name] = len(j["textures"]) - 1
-    for name in maps:
-        maps[name]["texture"] = tex_of[name]
-    binc += b"\0" * (-len(binc) % 4)
-    j["buffers"][0]["byteLength"] = len(binc)
-    j["asset"]["extras"] = {"madori": {
+    bpy.ops.export_scene.gltf(filepath=str(raw_glb), export_format="GLB", export_lights=True, export_extras=True,
+                              export_vertex_color="NONE", export_image_format="JPEG", export_jpeg_quality=95, export_cameras=False)
+    # what pack() embeds next to the glb: the images are named, pack() swaps the names for texture indices
+    (out / "extras.json").write_text(json.dumps({"madori": {
         "base": dict(maps["base"], level=1, sky=[c * k * BASE_SKY for c in SKY]),
         "daylight": dict(maps["daylight"], level=DAY, sky=[c * k for c in SKY]),
         "lamps": {i: dict(maps[i], rgb=rgbs[i]) for i in rgbs},
-        "env": {"texture": tex_of["env"], "gain": gain},
-        "camera": cfg["camera"]}}
-    js = json.dumps(j, separators=(",", ":")).encode()
-    js += b" " * (-len(js) % 4)
-    glb.write_bytes(b"glTF" + struct.pack("<III", 2, 28 + len(js) + len(binc), len(js)) + b"JSON" + js
-                    + struct.pack("<I", len(binc)) + b"BIN\0" + binc)
-    print(f"glb {glb.stat().st_size / 1e6:.2f} MB", flush=True)
+        "env": {"texture": "env", "gain": gain},
+        "camera": cfg["camera"], "views": cfg.get("views", {})}}))
 
     # reference render, everything on: what the browser should look like
     cam.data.lens = 18
