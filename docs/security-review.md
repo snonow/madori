@@ -16,6 +16,17 @@ Nothing here is a claim of a third-party audit. "Not verified" marks what was on
 | Low | F6. `hacs/action@main` is a branch, not a version. |
 | Fixed here | CI workflows had no `permissions:` block. |
 
+### Status of the findings (branch feat/engine-polish)
+
+| Finding | Status |
+|---|---|
+| F1 | Not narrowable. `'wasm-unsafe-eval'` without `'unsafe-eval'` under a `<meta>` CSP (`NARROW=1 npm run test:e2e`): the viewer does not start, the transcoder worker needs `new Function`. `'unsafe-eval'` stays; the e2e test now runs the lab page under the least working policy, documented in [card.md](card.md#content-security-policy). Removing it means dropping KTX2 (JPEG/PNG textures) or a transcoder build without embind eval. |
+| F2 | Fixed. `app/debug.js` builds DOM nodes with `textContent` (no `innerHTML`); `?glb=` and `?ext=` accept a same-origin relative path only (`samePath` in `card/src/logic.js`). Tests: `logic.test.js` (samePath), e2e (a lamp id `<img onerror>` stays text; no request to a cross-origin glb). |
+| F3 | Fixed. `?hass=` shows the address and a "Connect to <host>" button; nothing is followed or stored on load. The address is stored after the login came back (`auth.data.hassUrl`). Only http(s) origins are accepted (`hassOrigin`). Tests: `logic.test.js`, e2e (no navigation, no request to that host, `localStorage` empty). |
+| F4 | Open (accepted: inline style on the lamp dots). |
+| F5 | Open (bake side, not in this branch). |
+| F6 | Fixed. `hacs/action@22.5.0`. |
+
 No secret in history, no known vulnerable dependency, no `unsafeHTML`, no `eval` or `new Function` in the project's own code.
 
 ## 1. Dependency audit
