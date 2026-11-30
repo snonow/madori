@@ -1,0 +1,116 @@
+# Security review checklist
+
+Prepared for the owner's review (task MD-S3-05). Reviewed commit: `develop` at `6991be3` plus this branch.
+Method: tools run on that tree, the built card and lab page, and a headless browser under a strict Content Security Policy.
+Nothing here is a claim of a third-party audit. "Not verified" marks what was only read, not run.
+
+## Summary
+
+| Severity | Finding |
+|---|---|
+| Medium | F1. The card cannot run under a CSP without `'unsafe-eval'` (KTX2 transcoder). |
+| Medium | F2. Lab page: HTML injection through a lamp id from a glb chosen by URL (`?debug&glb=`). |
+| Medium | F3. Lab page: the Home Assistant address is taken from the URL, stored, and used as the OAuth redirect target. |
+| Low | F4. The card needs `style-src 'unsafe-inline'`. |
+| Low | F5. Bake and exterior dependencies are not pinned (no lock file, `npx --yes`). |
+| Low | F6. `hacs/action@main` is a branch, not a version. |
+| Fixed here | CI workflows had no `permissions:` block. |
+
+No secret in history, no known vulnerable dependency, no `unsafeHTML`, no `eval` or `new Function` in the project's own code.
+
+## 1. Dependency audit
+
+- [x] `npm audit` (all dependencies, then `--omit=dev`) in each package, run after `npm ci`:
+
+| Package | Lock file | `npm audit` | `npm audit --omit=dev` |
+|---|---|---|---|
+| `card/` | `package-lock.json` | found 0 vulnerabilities | found 0 vulnerabilities |
+| `engine/` | `package-lock.json` | found 0 vulnerabilities | found 0 vulnerabilities |
+| `sources/` | `package-lock.json` | found 0 vulnerabilities | found 0 vulnerabilities |
+| `exterior/` | none (`package.json` has no dependencies) | not applicable | not applicable |
+
+Versions in use: `three` 0.170.0, `lit` 3.3.3, `home-assistant-js-websocket` 9.9.0.
+
+- [x] Python (uv inline script dependencies, no lock file): the union of the `bake/madori_bake.py` and
+  `exterior/build.py` / `exterior/fetch.py` headers (`pyyaml numpy shapely trimesh mapbox-earcut tifffile pillow pyproj
+  scipy networkx requests`) was checked with `uvx pip-audit -r <list>`: "No known vulnerabilities found". This audits the
+  versions resolved on the day, not a fixed set, because nothing pins them (F5).
+
+## 2. Card CSP
+
+Test: the built `card/dist/madori-card.js` loaded in a page served with a strict CSP, `<madori-view>` created with
+the sample flat, headless Chromium (SwiftShader). The page counts as working when the viewer fires `madori-ready`.
+
+- [x] **No `eval`, no `new Function` in the project's code or its bundle's own modules**: `grep` on the bundle finds neither.
+- [ ] **Does not need `'unsafe-eval'`: fails (F1).** With
+  `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self'`
+  the viewer never becomes ready: `EvalError: Evaluating a string as JavaScript violates ... 'unsafe-eval'`, thrown in the
+  Basis Universal transcoder worker (`newFunc` / `craftInvokerFunction`, Emscripten embind). Adding `'unsafe-eval'` to `script-src` makes it ready.
+- [x] **No inline script**: the card is one external module; the policy above had no `'unsafe-inline'` in `script-src`.
+- [x] **No CDN, no third-party fetch**: with `connect-src 'self' data: blob:` and no external host the viewer loads. URLs
+  in the bundle are comments and XML namespaces. The wasm and worker come from `data:` and `blob:` URLs built in the bundle (`engine/src/viewer.js:11,62-63`).
+- [ ] **Does not need inline styles: fails (F4).** With `style-src 'self'` the browser reports
+  "Applying inline style violates ... style-src" (the lamp dots, `card/src/madori-view.js:116`); the card still starts, the dots lose their colour.
+- Minimum policy found: `script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`.
+  Not tested inside Home Assistant itself, which sets no CSP of its own by default.
+- The lab page (`app/dist/index.html`) is one file with inline scripts and styles by design; it needs `'unsafe-inline'`.
+
+## 3. Token handling
+
+- [x] **The card stores no token.** `card/src/madori-card.js` gets `hass` from Lovelace and passes `hass.connection` to
+  `haSource({connection})` (`sources/ha.js`). No `localStorage`, `sessionStorage`, cookie or IndexedDB use in `card/src`, `engine/src`, `sources/*.js`
+  (`grep` for `localStorage|sessionStorage|document.cookie|indexedDB` over those folders finds nothing; the lab page `app/` is covered below).
+- [x] **The lab page uses the standard Home Assistant OAuth flow.** `sources/ha.js:25` calls
+  `getAuth({hassUrl})` from `home-assistant-js-websocket` 9.9.0: authorization code with PKCE, `redirect_uri` is the page
+  itself, the `client_id` is derived from the page origin by the library. No `saveTokens`/`loadTokens` is given, so the
+  access and refresh tokens stay in memory and the page signs in again on each reload.
+- What the lab page puts in browser storage:
+  - `localStorage["madori.hass"]` = the Home Assistant address (`app/main.js:50`). Not a secret.
+  - `sessionStorage` keys from the library, holding the OAuth state nonce for the redirect round trip (`auth.js`, removed after use).
+  - nothing else; no token.
+- [ ] **The address comes from the URL: F3.** `app/main.js:30` reads `?hass=` before `localStorage`, `:50` stores it,
+  `sources/ha.js:25` redirects the browser to `<address>/auth/authorize`. A link to the lab page with `?hass=https://attacker.example`
+  sends the visitor to that host's login page, and the address is remembered for the next visit. The library checks
+  `state` and the issuing host, so tokens are not leaked to the lab page, but the lab page becomes a redirector, and on the public demo
+  host it is a trusted-looking origin. Not verified end to end against a hostile server. Fix idea: ask for confirmation
+  before the first redirect to an address that came from the URL, and only store an address the user typed in the form.
+
+## 4. XSS through entity names and attributes
+
+- [x] **No `unsafeHTML`, `unsafeSVG`, `unsafeCSS` or `.innerHTML` in `card/src`** (`grep unsafe` over `card/src engine/src sources app`: none).
+- [x] **Lit templating escapes**: entity names (derived from the entity id or `bindings[..].params.name`), scene names, view names
+  and toast text are all interpolated as text or attribute values in `card/src/madori-view.js`. The only value put in a `style`
+  attribute is a colour built by `rgbCss` from numbers (`Math.round(v * 255)`), which cannot carry markup.
+- [x] **Entity attributes from Home Assistant** reach rendering only as numbers: `brightness`, `color_temp_kelvin`, `rgb_color`, `hs_color` in `sources/core.js`.
+- [ ] **Not clean in the lab page, F2.** `app/debug.js:9` builds a panel with `innerHTML` from the lamp ids (`w.id`) found
+  in the glb. The glb URL can be set with `?glb=` (`app/main.js:41`), and `?debug` turns the panel on, so a link
+  `...?debug&glb=https://host/x.glb` loads a glb whose lamp id contains markup. The host must allow cross-origin reads. Read from the code, not exploited.
+  Fix: build the row with `textContent` (the id is only a label), or drop `?glb=` for non-same-origin URLs.
+- `app/main.js:48` assigns a constant string to `innerHTML`: no input, fine.
+
+## 5. Supply chain
+
+- [x] Lock files committed for `card`, `engine`, `sources`; CI uses `npm ci`.
+- [x] GitHub Actions are pinned by major version (`actions/checkout@v4`, `setup-node@v4`, `upload-artifact@v4`,
+  `softprops/action-gh-release@v2`; the new workflows use `codeql-action@v3`, `upload-pages-artifact@v3`, `deploy-pages@v4`).
+  Pinning to a commit SHA would be stricter; Dependabot is configured for `github-actions` and `npm`.
+- [ ] `hacs/action@main` (`.github/workflows/hacs.yml:11`) follows a branch: F6. It is what HACS documents; accepted, low.
+- [x] **Fixed here**: `ci.yml` and `hacs.yml` had no `permissions:`; both now have `contents: read`. `release.yml` keeps `contents: write` (it publishes assets); the Pages workflow has `pages: write` and `id-token: write` only for the deploy.
+- [ ] F5. The Python side has no lock file: dependencies are inline `# /// script` lists without versions
+  (`bake/madori_bake.py:1-3`, `exterior/build.py:1-4`, `exterior/fetch.py:1-4`), and the bake runs `npx --yes @gltf-transform/cli` unpinned
+  (`bake/madori_bake.py:103`), downloading code at bake time. The bake also downloads textures and models from
+  `api.polyhaven.com` without a checksum (`bake/madori_bake.py:44,70`). All of this runs on the maintainer's or a user's machine, not in the card.
+  Fix: `uv lock` per script or pinned ranges, pin the gltf-transform version, record hashes of the CC0 assets.
+
+## 6. Secrets in history
+
+- [x] `gitleaks detect --source . --log-opts="--all"`: "11 commits scanned ... no leaks found" (about 258 KB scanned).
+  Run again on this branch before the push.
+- [x] No real domain, coordinates or entity ids in tracked files: the sample is fictional; the only coordinates are a public landmark in the exterior README example,
+  and real ones come from a git-ignored `.env`.
+
+## Open items for sign-off
+
+1. Decide on F1: ship a CSP note (done in [card.md](card.md)) or replace the KTX2 transcoder path.
+2. Fix F2 and F3 in `app/` (owned by the engine/card/app work).
+3. Pin the bake tools (F5) before the first release.
