@@ -1,10 +1,11 @@
 <!doctype html>
+<html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Madori</title>
-<style>
+<style id="css">
   body{margin:0;background:#15171a;color:#eee;font:13px system-ui;overflow:hidden}
-  canvas{display:block}
+  canvas{display:block;width:100vw;height:100vh}
   #p{position:fixed;top:8px;left:8px;background:#000b;padding:6px 10px;border-radius:8px;max-width:calc(100vw - 36px)}
   #p label{display:grid;grid-template-columns:20px 110px 90px 32px;gap:6px;align-items:center;margin:4px 0}
   #p input[type=color]{width:32px;height:22px;padding:0;border:0}
@@ -12,6 +13,7 @@
   #bar{position:fixed;left:0;top:0;height:4px;width:0;background:#e8b04a;transition:width .2s}
   #msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:24px;background:#15171aee;white-space:pre-wrap;word-break:break-word;font:14px/1.5 ui-monospace,monospace;color:#ff9b8a}
 </style>
+</head><body>
 <div id="bar"></div><div id="p"></div><div id="msg"></div>
 <script>
 // classic script: runs even when the module fails to load or parse, so every error is shown on the page
@@ -23,7 +25,14 @@
   };
   addEventListener('error', function (e) { madoriFail(e.error || e.message); });
   addEventListener('unhandledrejection', function (e) { madoriFail(e.reason); });
+  // some browsers or extensions drop the inline stylesheet: re-apply its text through a constructed sheet (the CSSOM is not blocked)
+  addEventListener('DOMContentLoaded', function () {
+    if (getComputedStyle(document.body).overflow === 'hidden') return;
+    try { var ss = new CSSStyleSheet(); ss.replaceSync(document.getElementById('css').textContent); document.adoptedStyleSheets = [ss]; }
+    catch (e) { madoriFail('The page stylesheet was not applied and could not be restored: ' + e); }
+  });
   if (!document.createElement('canvas').getContext('webgl2')) madoriFail('WebGL2 is not available in this browser, so the 3D view cannot start.');
 })();
 </script>
 <script type="module" src="./src/main.js"></script>
+</body></html>
