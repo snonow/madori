@@ -2,23 +2,18 @@
 # requires-python = ">=3.10"
 # dependencies = ["requests", "pyproj"]
 # ///
-"""Fetch open exterior data (OSM, IGN BD TOPO / BD ORTHO / LiDAR HD) around a point into a cache dir."""
+"""Fetch open exterior data (OSM buildings, roads, trees; IGN BD TOPO heights) around a point into a cache dir."""
 import argparse, json, os, sys, time
 from pathlib import Path
 import requests
 from pyproj import Transformer
 
 UA = {"User-Agent": "madori-exterior/0.1"}
-WMS = "https://data.geopf.fr/wms-r/wms"
 WFS = "https://data.geopf.fr/wfs/ows"
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
-LAYERS = {  # file -> (WMS layer, format)
-    "mns.tif": "IGNF_LIDAR-HD_MNS_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
-    "mnt.tif": "IGNF_LIDAR-HD_MNT_ELEVATION.ELEVATIONGRIDCOVERAGE.LAMB93",
-}
 ATTRIBUTION = {
-    "osm": "Building data (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
-    "ign": "Contains IGN data (BD TOPO, BD ORTHO, LiDAR HD) under Licence Ouverte Etalab 2.0, https://geoservices.ign.fr",
+    "osm": "Map data (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright",
+    "ign": "Contains IGN data (BD TOPO) under Licence Ouverte Etalab 2.0, https://geoservices.ign.fr",
 }
 
 
@@ -36,15 +31,6 @@ def load_env():
             if "=" in ln and not ln.startswith("#"):
                 k, v = ln.split("=", 1)
                 os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
-
-
-def wms(layer, fmt, bbox, px, **extra):
-    q = dict(SERVICE="WMS", VERSION="1.3.0", REQUEST="GetMap", LAYERS=layer, STYLES="", CRS="EPSG:2154",
-             BBOX=",".join(f"{v:.2f}" for v in bbox), WIDTH=px, HEIGHT=px, FORMAT=fmt, **extra)
-    r = get(WMS, params=q)
-    if r.headers.get("content-type", "").startswith(("text", "application/xml", "application/vnd.ogc")):
-        raise RuntimeError(r.text[:300])
-    return r.content
 
 
 def main():
@@ -78,10 +64,12 @@ def main():
             status[name] = f"unavailable: {str(ex)[:200]}"
 
     def osm():
-        q = f"[out:json][timeout:60];(way[building](around:{R * 1.2:.0f},{lat},{lon});relation[building](around:{R * 1.2:.0f},{lat},{lon}););out geom tags;"
+        ar = f"(around:{R * 1.2:.0f},{lat},{lon})"
+        q = (f"[out:json][timeout:60];(way[building]{ar};relation[building]{ar};way[highway]{ar};"
+             f"node[natural=tree]{ar};way[natural=tree_row]{ar};);out geom tags;")
         for u in OVERPASS:
             try:
-                return get(u, timeout=45, params={"data": q}).content
+                return get(u, timeout=60, params={"data": q}).content
             except Exception:
                 pass
         raise RuntimeError("all Overpass mirrors failed")
@@ -93,14 +81,9 @@ def main():
 
     cached("osm.json", osm)
     cached("bdtopo.json", bdtopo)
-    cached("ortho.jpg", lambda: wms("HR.ORTHOIMAGERY.ORTHOPHOTOS", "image/jpeg", bbox, 1024))
-    npx = int(2 * R / 0.5)  # 50 cm grid
-    for f, layer in LAYERS.items():
-        cached(f, lambda layer=layer: wms(layer, "image/geotiff", bbox, npx))
     meta = dict(lat=lat, lon=lon, radius_m=R, lambert93_center=[cx, cy], bbox_l93=bbox, bbox_wgs84=[w, s, e, n],
-                frame="local metres: +X east, +Y up, +Z south (north = -Z), origin at lat/lon, ground at MNT height there",
-                north="-Z", lidar_available=status.get("mns.tif") in ("ok", "cached") and status.get("mnt.tif") in ("ok", "cached"),
-                sources=status, attribution=ATTRIBUTION)
+                frame="local metres: +X east, +Y up, +Z south (north = -Z), origin at lat/lon, flat ground at y = 0",
+                north="-Z", sources=status, attribution=ATTRIBUTION)
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     print(json.dumps(status, indent=1))
 
