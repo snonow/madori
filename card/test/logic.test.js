@@ -33,8 +33,53 @@ test('sheetModel, hotspotStyle, mergeEffects, flightMs', () => {
   assert.equal(flightMs(false), 900);
 });
 
-import { normalizeBindings } from '../src/logic.js';
+import { normalizeBindings, samePath, hassOrigin } from '../src/logic.js';
 test('normalizeBindings accepts shorthand', () => {
   assert.deepEqual(normalizeBindings({ 'light.example_a': 'light', 'light.example_b': { effect: 'glow' } }),
     { 'light.example_a': { effect: 'light' }, 'light.example_b': { effect: 'glow' } });
+});
+
+test('samePath keeps same-origin relative paths only', () => {
+  for (const ok of ['./a.glb', 'a.glb', '/lab/a.glb', 'dir/a.glb?x=1']) assert.equal(samePath(ok, 'F'), ok);
+  for (const bad of ['https://evil.example/a.glb', 'http://x/a.glb', '//evil.example/a.glb', '\\\\evil\\a.glb', 'data:text/plain,x', 'blob:abc', 'javascript:alert(1)', ' https://x', '']) assert.equal(samePath(bad, 'F'), 'F', bad);
+  assert.equal(samePath(null, 'F'), 'F');
+});
+
+test('hassOrigin accepts http(s) addresses only and drops path and credentials', () => {
+  assert.equal(hassOrigin('http://homeassistant.local:8123/lovelace/0'), 'http://homeassistant.local:8123');
+  assert.equal(hassOrigin('https://u:p@ha.example/'), 'https://ha.example');
+  for (const bad of ['javascript:alert(1)', 'ftp://x', 'nonsense', '']) assert.equal(hassOrigin(bad), null, bad);
+});
+
+import { introKeys, governor, stepDown, smoothstep } from '../../engine/src/util.js';
+test('introKeys: street -> 2.5 m outside the window -> through it -> the room view', () => {
+  const room = { position: [30, 25, 140], target: [230, 200, 65] };
+  const k = introKeys({ position: [200, -3500, -1000], target: [200, 0, 155] }, [200, 0, 155], room);
+  assert.equal(k.length, 4);
+  assert.deepEqual(k[1].position.map(Math.round), [200, -250, 165]); // on the street side of the wall
+  assert.ok(k[2].position[1] > 0, 'past the wall');
+  assert.equal(k[3], room);
+});
+
+test('governor steps down after 2 s below 30 fps, not on a pause', () => {
+  let n = 0;
+  const g = governor(() => n++);
+  for (let t = 0, i = 0; i < 70; i++) g.tick((t += 50)); // 20 fps for 3.5 s
+  assert.equal(n, 1);
+  n = 0; const h = governor(() => n++);
+  for (let t = 0, i = 0; i < 200; i++) h.tick((t += 16)); // 60 fps
+  h.tick(10000 + 5000); h.tick(10000 + 5050); // a long pause (render on demand), then one slow frame
+  assert.equal(n, 0);
+  n = 0; const slowDevice = governor(() => n++);
+  for (let t = 0, i = 0; i < 9; i++) slowDevice.tick((t += 400)); // 2.5 fps: slow, not idle
+  assert.equal(n, 1);
+});
+
+test('stepDown: post first, then pixel ratio, then stops', () => {
+  assert.deepEqual(stepDown({ post: true, dpr: 2 }), { post: false, dpr: 2 });
+  assert.deepEqual(stepDown({ post: false, dpr: 2 }), { post: false, dpr: 1.5 });
+  assert.deepEqual(stepDown({ post: false, dpr: 1.2 }), { post: false, dpr: 1 });
+  assert.deepEqual(stepDown({ post: false, dpr: 1 }), { post: false, dpr: 0.75 });
+  assert.equal(stepDown({ post: false, dpr: 0.75 }), null);
+  assert.equal(smoothstep(0, 10, 5), 0.5);
 });

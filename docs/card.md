@@ -65,13 +65,16 @@ The standalone page is different, see [security-review.md](security-review.md#to
 If your Home Assistant sits behind a proxy that sets a CSP, the card needs at least
 `script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`
 (measured, see [security-review.md](security-review.md#2-card-csp)). `'unsafe-eval'` comes from the KTX2 texture
-transcoder. The card loads nothing from a CDN or any other host.
+transcoder (Emscripten embind calls `new Function` inside the worker); `'wasm-unsafe-eval'` alone was tried and does not do, so `'unsafe-eval'` stays.
+The card loads nothing from a CDN or any other host. The e2e test runs the lab page under this policy as a `<meta>` CSP
+(`NARROW=1 npm run test:e2e` drops `'unsafe-eval'` to show the failure). The lab page is one file and also needs `'unsafe-inline'` for scripts and styles.
 
 ## Standalone lab page
 
 `npm run build:app` in `card/` writes one file, `app/dist/index.html`. Next to a `sample-flat.glb` it runs the demo
 (`?demo`, also the default). Query parameters: `?view=Name`, `?cam=x,y,z,tx,ty,tz` (cm), `?debug` (raw light panel),
-`?glb=<url>`, `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
+`?glb=<path>` (a same-origin relative path only; anything else is ignored), `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
 
 `?hass=<url>` connects to a Home Assistant over its OAuth login; the page then needs a `madori.json` next to it
-(`{glb, bindings, scenes, views}`). It remembers the address in `localStorage` (`madori.hass`).
+(`{glb, bindings, scenes, views}`). An address in the link is only shown with a "Connect to <host>" button, never followed on its own;
+it is remembered in `localStorage` (`madori.hass`) after the login worked, and a remembered address connects at once.
