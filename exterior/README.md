@@ -28,5 +28,9 @@ Anything shipping or showing `exterior.glb` must display the strings in `meta.js
 
 ## Output frame
 Metres, +Y up, +X east, north = -Z, origin at lat/lon, ground at the terrain height there (`meta.json` `frame`).
-Budget 3 MB: the terrain grid is coarsened until the glb fits. `meta.json` `alignment` reports the best IoU shift between
+Look: facades are one shared 256 px window tile (4 m x 3 m, so 3 m per storey) tinted per building from `building:colour`,
+else a warm palette nudged by the ortho roof colour; roofs take `roof:colour` or the ortho median under the footprint. Flat
+roofs by default, `roof:shape` gabled/hipped/pyramidal modelled. Canopy is one low-poly crown per LiDAR nDSM maximum
+(no raw surface, so no shards). The scene is cropped to a circle (r - 4 m) with a ground skirt; edge buildings are trimmed.
+Budget 3 MB: `build.py` fails if the glb is larger (typically about 1 MB, mostly the ortho JPEG). `meta.json` `alignment` reports the best IoU shift between
 building footprints and the LiDAR surface mask (0.5 m steps). `sun.js` gives the sun direction in this frame.
