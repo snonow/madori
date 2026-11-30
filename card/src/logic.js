@@ -57,6 +57,14 @@ export const rgbCss = (rgb = [1, 1, 1]) => `rgb(${rgb.map((v) => Math.round(v * 
 /** Seconds of camera flight; 0 under reduced motion. */
 export const flightMs = (reduced, ms = 900) => (reduced ? 0 : ms);
 
+/** A url taken from the page address may only be a same-origin relative path: no scheme, no `//host`, no backslash. Anything else gives `fallback`. */
+export const samePath = (value, fallback) => (value && !/^([a-z][a-z0-9+.-]*:|[/\\]{2}|\\)/i.test(value.trim()) ? value : fallback);
+
+/** A Home Assistant address from the page address: its http(s) origin, or null when it is not one. */
+export function hassOrigin(value) {
+  try { const u = new URL(value); return /^https?:$/.test(u.protocol) ? u.origin : null; } catch { return null; }
+}
+
 /** Card config lets you write `light.example_lamp: light` or a full `{effect, params}`. */
 export const normalizeBindings = (b = {}) =>
   Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'string' ? { effect: v } : v]));
