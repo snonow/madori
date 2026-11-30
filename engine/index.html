@@ -1,127 +1,38 @@
 <!doctype html>
+<html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Madori</title>
-<style>
-  body{margin:0;background:#15171a;color:#eee;font:13px system-ui}
-  canvas{display:block}
-  #p{position:fixed;top:8px;left:8px;background:#000b;padding:6px 10px;border-radius:8px}
-  #p label{display:grid;grid-template-columns:20px 120px 100px 32px;gap:6px;align-items:center;margin:4px 0}
+<style id="css">
+  body{margin:0;background:#15171a;color:#eee;font:13px system-ui;overflow:hidden}
+  canvas{display:block;width:100vw;height:100vh}
+  #p{position:fixed;top:8px;left:8px;background:#000b;padding:6px 10px;border-radius:8px;max-width:calc(100vw - 36px)}
+  #p label{display:grid;grid-template-columns:20px 110px 90px 32px;gap:6px;align-items:center;margin:4px 0}
+  #p input[type=color]{width:32px;height:22px;padding:0;border:0}
+  #p input[type=range]{width:90px}
+  #bar{position:fixed;left:0;top:0;height:4px;width:0;background:#e8b04a;transition:width .2s}
+  #msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:24px;background:#15171aee;white-space:pre-wrap;word-break:break-word;font:14px/1.5 ui-monospace,monospace;color:#ff9b8a}
 </style>
-<div id="p"></div>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
-"postprocessing":"https://cdn.jsdelivr.net/npm/postprocessing@6.36.7/build/index.js",
-"n8ao":"https://cdn.jsdelivr.net/npm/n8ao@1.9.4/dist/N8AO.js"}}
-</script>
-<script type="module">
-// Baked light (ADR 0002) on PBR materials: diffuse = albedo * sum(map_i * rgb_i * level_i), specular from a baked probe.
-// Render on demand only. ?glb=path.glb picks the model, ?cam=x,y,z,tx,ty,tz (cm) the view, ?post=0 the low quality.
-import * as THREE from 'three';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
-import {EffectComposer, RenderPass, EffectPass, BloomEffect, VignetteEffect, SMAAEffect, ToneMappingEffect, ToneMappingMode} from 'postprocessing';
-import {N8AOPostPass} from 'n8ao';
-
-const q = new URLSearchParams(location.search);
-const url = q.get('glb') || 'sample-flat.glb';
-const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
-const r = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
-r.toneMapping = THREE.AgXToneMapping; // low quality; the post path tone-maps in the composer
-r.setPixelRatio(Math.min(devicePixelRatio, 2));
-document.body.prepend(r.domElement);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color();
-const cam = new THREE.PerspectiveCamera(57.5, 1, 0.05, 100);
-const ctl = new OrbitControls(cam, r.domElement); // no damping: damping needs a loop
-
-// post-processing: N8AO, bloom (only the HDR emissive fixtures pass the threshold), vignette, AgX, then SMAA
-const composer = new EffectComposer(r, {frameBufferType: THREE.HalfFloatType});
-const ao = new N8AOPostPass(scene, cam, 1, 1);
-Object.assign(ao.configuration, {aoRadius: 0.35, distanceFalloff: 0.4, intensity: 2, gammaCorrection: false});
-composer.addPass(new RenderPass(scene, cam));
-composer.addPass(ao);
-composer.addPass(new EffectPass(cam, new BloomEffect({luminanceThreshold: 2, luminanceSmoothing: 0.2, intensity: 1.1, mipmapBlur: true}),
-  new VignetteEffect({offset: 0.3, darkness: 0.5}), new ToneMappingEffect({mode: ToneMappingMode.AGX})));
-composer.addPass(new EffectPass(cam, new SMAAEffect()));
-let post = q.get('post') ? q.get('post') === '1' : !matchMedia('(pointer:coarse)').matches;
-const draw = () => post ? composer.render() : r.render(scene, cam);
-ctl.addEventListener('change', draw);
-const resize = () => {r.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight); cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); draw();};
-addEventListener('resize', resize);
-
-const gltf = await new GLTFLoader().loadAsync(url);
-const m = gltf.asset.extras.madori;
-// 8-bit sRGB images hold linear light; no mipmaps, so lightmap islands do not bleed into each other
-const tex = async i => Object.assign(await gltf.parser.getDependency('texture', i), {colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter});
-// rows: base (ambient), daylight, then one per lamp; k = uniform suffix
-const rows = [{k: 'B', id: 'ambient', ...m.base}, {k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, ...l}))];
-const uni = {};
-for (const w of rows) {
-  uni['t' + w.k] = {value: await tex(w.texture)};
-  uni['c' + w.k] = {value: new THREE.Vector3()};
-  w.on = true; w.level = w.level ?? 1;
-  w.lamp = !!w.rgb;
-  w.rgb = w.rgb ? new THREE.Color().setRGB(...w.rgb) : new THREE.Color(1, 1, 1);
-}
-// MeshStandardMaterial keeps normal map, roughness and the probe; the baked sum replaces its lightmap lookup
-const mix = rows.map(w => `c${w.k}*texture2D(t${w.k},uv).rgb`).join('+');
-const decl = rows.map(w => `uniform sampler2D t${w.k};uniform vec3 c${w.k};`).join('') + `vec3 mixLM(vec2 uv){return ${mix};}\n`;
-THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
-  .replace('texture2D( lightMap, vLightMapUv )', 'vec4( mixLM( vLightMapUv ), 1. )')
-  .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''); // the probe is for reflections only
-const patch = s => {Object.assign(s.uniforms, uni); s.fragmentShader = decl + s.fragmentShader;};
-const pmrem = new THREE.PMREMGenerator(r);
-const env = pmrem.fromEquirectangular(Object.assign(await tex(m.env.texture), {mapping: THREE.EquirectangularReflectionMapping})).texture;
-const fixtures = {};
-gltf.scene.traverse(o => {
-  if (o.isLight) o.visible = false; // the lamp nodes stay (bindable) but the baked maps do the lighting
-  if (!o.isMesh) return;
-  if (o.name.startsWith('fixture_')) {
-    o.material = new THREE.MeshBasicMaterial();
-    fixtures[o.name.slice(8)] = o.material;
-    return;
-  }
-  const s = o.material;
-  s.envMap = env; s.envMapIntensity = m.env.gain * EXPO;
-  if (s.name === 'glass') {s.depthWrite = false; return;}
-  s.lightMap = uni.tB.value; s.lightMap.channel = 1;
-  s.onBeforeCompile = patch;
-  s.customProgramCacheKey = () => 'madori';
-});
-scene.add(gltf.scene);
-
-// blender (x, y, z) -> three (x, z, -y), cm -> m
-const v = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
-const c = q.get('cam') ? q.get('cam').split(',').map(Number) : [...m.camera.at, ...m.camera.look];
-cam.position.copy(v(c.slice(0, 3)));
-ctl.target.copy(v(c.slice(3)));
-
-const apply = () => {
-  const bg = scene.background.setRGB(0, 0, 0); // the glass shows the sky
-  for (const w of rows) {
-    const on = w.on ? w.level : 0;
-    uni['c' + w.k].value.set(w.rgb.r, w.rgb.g, w.rgb.b).multiplyScalar(on * w.gain * EXPO * Math.PI); // irradiance = pi * baked radiance
-    if (w.sky) bg.r += w.sky[0] * on * EXPO, bg.g += w.sky[1] * on * EXPO, bg.b += w.sky[2] * on * EXPO;
-    if (fixtures[w.id]) fixtures[w.id].color.copy(w.rgb).multiplyScalar(on ? 4 + 6 * on : 0.03); // HDR: only these bloom
-  }
-  draw();
-};
-const panel = document.getElementById('p');
-const add = (w, html, bind) => {const l = document.createElement('label'); l.innerHTML = html; bind(...l.children); panel.append(l);};
-for (const w of rows) {
-  add(w, `<input type=checkbox checked><span>${w.id}</span><input type=range min=0 max=2 step=0.05 value=${w.level}>`
-    + (w.lamp ? `<input type=color value="#${w.rgb.getHexString(THREE.SRGBColorSpace)}">` : '<span></span>'), (on, _, lv, co) => {
-    on.oninput = () => {w.on = on.checked; apply();};
-    lv.oninput = () => {w.level = +lv.value; apply();};
-    if (w.lamp) co.oninput = () => {w.rgb.set(co.value); apply();};
+</head><body>
+<div id="bar"></div><div id="p"></div><div id="msg"></div>
+<script>
+// classic script: runs even when the module fails to load or parse, so every error is shown on the page
+(function () {
+  var m = document.getElementById('msg');
+  window.madoriFail = function (e) {
+    m.style.display = 'flex';
+    m.textContent += (m.textContent ? '\n\n' : '') + (e && e.stack ? e.message + '\n' + e.stack : String(e && e.message || e));
+  };
+  addEventListener('error', function (e) { madoriFail(e.error || e.message); });
+  addEventListener('unhandledrejection', function (e) { madoriFail(e.reason); });
+  // some browsers or extensions drop the inline stylesheet: re-apply its text through a constructed sheet (the CSSOM is not blocked)
+  addEventListener('DOMContentLoaded', function () {
+    if (getComputedStyle(document.body).overflow === 'hidden') return;
+    try { var ss = new CSSStyleSheet(); ss.replaceSync(document.getElementById('css').textContent); document.adoptedStyleSheets = [ss]; }
+    catch (e) { madoriFail('The page stylesheet was not applied and could not be restored: ' + e); }
   });
-}
-add(null, `<input type=checkbox ${post ? 'checked' : ''}><span>post-processing</span>`, on => {on.oninput = () => {post = on.checked; draw();};});
-ctl.update();
-resize();
-apply();
-window.madoriReady = true;
+  if (!document.createElement('canvas').getContext('webgl2')) madoriFail('WebGL2 is not available in this browser, so the 3D view cannot start.');
+})();
 </script>
+<script type="module" src="./src/main.js"></script>
+</body></html>

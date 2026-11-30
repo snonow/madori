@@ -15,6 +15,24 @@ jobs:
         with:
           node-version: 22
       - run: cd sources && npm ci && npm test
+  card:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd card && npm ci && npm run build && npm test
+      - run: cd card && npx playwright-core install --with-deps chromium-headless-shell && npm run test:e2e
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+        working-directory: engine
   exterior:
     runs-on: ubuntu-latest
     steps:
@@ -24,4 +42,4 @@ jobs:
           node-version: 22
       - run: python3 -m py_compile exterior/fetch.py exterior/build.py
       - run: pipx run ruff check --select E9,F exterior
-      - run: node --test exterior/
+      - run: node --test exterior/sun.test.js
