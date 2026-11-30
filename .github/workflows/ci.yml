@@ -33,3 +33,13 @@ jobs:
           node-version: 22
       - run: npm ci && npm run build
         working-directory: engine
+  exterior:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m py_compile exterior/fetch.py exterior/build.py
+      - run: pipx run ruff check --select E9,F exterior
+      - run: node --test exterior/sun.test.js
