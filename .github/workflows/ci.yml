@@ -40,6 +40,19 @@ jobs:
           name: visual-diff
           path: card/test/out
           if-no-files-found: ignore
+  webkit:  # Safari engine: the standalone page in Playwright WebKit, desktop and iPhone profile (card/test/webkit.mjs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: engine
+      - run: npm ci && npx playwright-core install --with-deps webkit
+        working-directory: card
+      - run: npm run test:webkit
+        working-directory: card
   exterior:
     runs-on: ubuntu-latest
     steps:
