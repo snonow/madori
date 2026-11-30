@@ -1,19 +1,17 @@
 # Exterior
 
-Optional 3D surroundings (buildings, terrain, aerial photo) for a home, from open data. The tools live in
+Optional 3D surroundings for a home, from open data, as a clay massing model: extruded buildings, roads and low-poly trees in flat matte colours. They are context, like the surroundings of a car in a dashboard, and the engine fades them into fog. The tools live in
 [`exterior/`](../exterior/README.md) and are described there. Decision: [ADR 5](adr/0005-exterior-open-data.md).
 
-Coverage: the IGN layers (building heights, aerial photo, LiDAR terrain) are French data. OpenStreetMap is worldwide, but
+Coverage: the IGN layer (building height fallback) is French data. OpenStreetMap is worldwide, but
 the tools have only been exercised in France; the rest of the world is untested.
 
 ## Sources and licences
 
 | Data | Source | Licence |
 |---|---|---|
-| Buildings, height, levels, roof shape | OpenStreetMap through Overpass | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
-| Building height fallback, footprints if OSM is down | IGN BD TOPO (Geoplateforme WFS) | [Licence Ouverte Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
-| Ground texture | IGN BD ORTHO (Geoplateforme WMS) | Etalab 2.0 |
-| Terrain and surface, 50 cm | IGN LiDAR HD (Geoplateforme WMS) | Etalab 2.0 |
+| Buildings (height, levels), roads, trees | OpenStreetMap through Overpass | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| Building height fallback | IGN BD TOPO (Geoplateforme WFS) | [Licence Ouverte Etalab 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence/) |
 
 ## Attribution rule
 
@@ -25,6 +23,13 @@ Anything that ships or displays an `exterior.glb` must show the strings in the `
 ODbL is a share-alike licence for the database: a derived database you publish must stay under ODbL.
 A rendered view is a produced work and needs the credit, not the share-alike. If you publish the `.glb` itself, treat it
 as a derived database and keep it under ODbL. This is a summary, not legal advice.
+
+## Engine hook
+
+`exterior.glb` has four nodes, each with one material whose `name` identifies its role: `clay` (buildings), `ground`,
+`road` and `tree` (instanced with `EXT_mesh_gpu_instancing`, which three.js `GLTFLoader` reads). The materials are plain
+`MeshStandardMaterial` colours with no texture and roughness 1, so the engine can swap or tint them by name, for example to
+fade towards the fog colour with distance or to turn `tree` into a darker green in summer. The ground is flat at y = 0.
 
 ## Good behaviour
 
