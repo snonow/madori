@@ -11,6 +11,7 @@ import {N8AOPostPass} from 'n8ao';
 import basisJs from 'three/addons/libs/basis/basis_transcoder.js?raw';
 import basisWasm from 'three/addons/libs/basis/basis_transcoder.wasm?url';
 
+const GRADE = new THREE.Color(1.04, 1, 0.93); // warm-neutral grade, applied to every light
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
 // yaml (x, y, z) cm <-> three (x, z, -y) m
 const toThree = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
@@ -25,7 +26,8 @@ const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
  * Rejects with a readable Error when the glb is not what the bake makes or the first frame is black.
  */
 export async function createViewer({canvas, glbUrl, quality = {}, onProgress}) {
-  const low = !!quality.low;
+  // low (phones, <= 4 GB): no post-processing, pixel ratio <= 1.5, half-size light maps; auto unless asked
+  const low = quality.low ?? (matchMedia('(pointer:coarse)').matches || (navigator.deviceMemory || 8) <= 4);
   let post = quality.post ?? !low;
   const r = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
   r.toneMapping = THREE.AgXToneMapping; // low quality; the post path tone-maps in the composer
@@ -132,7 +134,7 @@ export async function createViewer({canvas, glbUrl, quality = {}, onProgress}) {
     const bg = scene.background.setRGB(0, 0, 0); // the glass shows the sky
     for (const w of rows) {
       const on = w.on ? w.level : 0;
-      uni['c' + w.k].value.set(w.rgb.r, w.rgb.g, w.rgb.b).multiplyScalar(on * w.gain * EXPO * Math.PI); // irradiance = pi * baked radiance
+      uni['c' + w.k].value.set(w.rgb.r * GRADE.r, w.rgb.g * GRADE.g, w.rgb.b * GRADE.b).multiplyScalar(on * w.gain * EXPO * Math.PI); // irradiance = pi * baked radiance
       if (w.sky) bg.r += w.sky[0] * on * EXPO, bg.g += w.sky[1] * on * EXPO, bg.b += w.sky[2] * on * EXPO;
       if (fixtures[w.id]) fixtures[w.id].color.copy(w.rgb).multiplyScalar(on ? 4 + 6 * on : 0.03); // HDR: only these bloom
     }

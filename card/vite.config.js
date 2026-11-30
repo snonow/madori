@@ -3,12 +3,11 @@ import { fileURLToPath } from 'node:url';
 
 // ../sources is outside this package: make its bare import resolve to our copy.
 export const alias = { 'home-assistant-js-websocket': fileURLToPath(new URL('./node_modules/home-assistant-js-websocket', import.meta.url)) };
+// one self-contained file: the engine's basis transcoder (wasm) is inlined
+export const shared = { resolve: { alias }, server: { fs: { allow: ['..'] } } };
+const build = { target: 'es2022', assetsInlineLimit: 1e9 };
 
 export default defineConfig({
-  resolve: { alias },
-  server: { fs: { allow: ['..'] } },
-  build: {
-    lib: { entry: 'src/madori-card.js', formats: ['es'], fileName: () => 'madori-card.js' },
-    emptyOutDir: true,
-  },
+  ...shared,
+  build: { ...build, lib: { entry: 'src/madori-card.js', formats: ['es'], fileName: () => 'madori-card.js' }, emptyOutDir: true },
 });

@@ -1,14 +1,16 @@
-# Madori sample: a FICTIONAL small flat. Units are cm, x right, y forward, z up, origin at a corner.
-# Minimal schema (all keys below are read by bake/madori_bake.py; materials are listed in bake/assets.yaml):
+# Madori sample: a FICTIONAL small flat, furnished in a modern Scandinavian set. Units are cm, x right, y forward, z up, origin at a corner.
+# Minimal schema (all keys below are read by bake/madori_bake.py; materials and models are listed in bake/assets.yaml):
 #   height, wall      room height and wall thickness
 #   rooms[]           id, name, rect [x, y, width, depth], floor material (parquet | tile)
 #   walls[]           [x0, y0, x1, y1] centre line, axis aligned
 #   doors[]/windows[] at [x, y] on a wall centre line, w width, h height, sill (windows only)
-#   furniture[]       id, kind (sofa table bed nightstand wardrobe counter plant lamp), at [x, y] footprint centre, size [w, d, h];
-#                     optional model: <Poly Haven id from assets.yaml> (fitted to the box, front toward -y), z (cm, on a surface), rot (deg about z)
-#   lamps[]           id, at [x, y, z], kelvin, fixture (globe | spot | shade); entity is a placeholder binding
+#   furniture[]       id, kind, at [x, y] footprint centre, size [w, d, h]; z (cm, on a surface), rot (deg about z), optional
+#                     model: <Poly Haven id from assets.yaml> (fitted to the unrotated box, front toward -y; tris: triangle cap).
+#                     Parametric kinds: sofa table bed nightstand wardrobe counter plant rug throw books floorlamp tablelamp pendant
+#   lamps[]           id, at [x, y, z], kelvin, level (default 1: how bright it is when the page opens), fixture (globe | spot | shade | none),
+#                     entity is a placeholder binding
 #   camera            at / look [x, y, z] for the first view and the reference render
-#   views             optional name: {position, target} camera views the viewer can fly to
+#   views             optional name: {position, target} camera views the viewer can fly to (the rooms of the UI)
 height: 250
 wall: 10
 rooms:
@@ -29,22 +31,35 @@ windows:
   - {at: [200, 0],   w: 160, sill: 90, h: 130}
   - {at: [325, 550], w: 140, sill: 90, h: 130}
 furniture:
-  - {id: sofa,       kind: sofa,       at: [150, 238], size: [200, 90, 78],   model: sofa_02}
-  - {id: armchair,   kind: sofa,       at: [335, 105], size: [80, 76, 100],   model: ArmChair_01, rot: -60}
-  - {id: table,      kind: table,      at: [150, 120], size: [120, 60, 39],   model: modern_coffee_table_01, rot: 90}
+  # living room
+  - {id: rug,        kind: rug,        at: [150, 150], size: [230, 170, 1.2]}
+  - {id: sofa,       kind: sofa,       at: [150, 250], size: [210, 90, 78]}
+  - {id: throw,      kind: throw,      at: [66, 235],  size: [22, 60, 3], z: 60}
+  - {id: frame,      kind: frame,      at: [150, 292], size: [60, 3, 80], z: 100, model: hanging_picture_frame_01}
+  - {id: table,      kind: table,      at: [150, 130], size: [100, 55, 38], model: modern_coffee_table_01}
+  - {id: books,      kind: books,      at: [125, 130], size: [28, 20, 6], z: 38}
+  - {id: vase,       kind: vase,       at: [172, 128], size: [14, 14, 30], z: 38, model: ceramic_vase_01}
+  - {id: armchair,   kind: sofa,       at: [320, 135], size: [72, 76, 82], model: modern_arm_chair_01, rot: -75}
+  - {id: basket,     kind: basket,     at: [26, 262],  size: [38, 38, 42], model: wicker_basket_02}
+  - {id: floorlamp,  kind: floorlamp,  at: [275, 270], size: [4, 4, 150]}
+  - {id: plant,      kind: plant,      at: [365, 35],  size: [50, 50, 110], model: potted_plant_02, tris: 12000}
+  - {id: pendant,    kind: pendant,    at: [150, 150], size: [1, 1, 218]}
+  # kitchen
   - {id: counter,    kind: counter,    at: [535, 35],  size: [220, 60, 90]}
-  - {id: bed,        kind: bed,        at: [450, 440], size: [150, 205, 150], model: GothicBed_01}
-  - {id: nightstand, kind: nightstand, at: [560, 340], size: [40, 40, 50]}
-  - {id: bedside_lamp, kind: lamp,     at: [560, 340], size: [26, 18, 36], z: 50, model: desk_lamp_arm_01, rot: 90}
+  - {id: succulent,  kind: succulent,  at: [595, 32],  size: [18, 18, 22], z: 90, model: potted_plant_04, tris: 4000}
+  # bedroom
+  - {id: bed,        kind: bed,        at: [470, 440], size: [160, 205, 44]}
+  - {id: nightstand, kind: nightstand, at: [580, 515], size: [42, 40, 52], model: side_table_01}
+  - {id: bedside_lamp, kind: tablelamp, at: [580, 515], size: [14, 14, 28], z: 52}
   - {id: wardrobe,   kind: wardrobe,   at: [65, 520],  size: [120, 50, 210]}
-  - {id: plant,      kind: plant,      at: [365, 265], size: [50, 54, 130],   model: potted_plant_01}
 lamps:
-  - {id: living_ceiling, at: [150, 150, 225], kelvin: 2700, fixture: globe, entity: light.example_living_ceiling}
-  - {id: kitchen_spot,   at: [525, 150, 245], kelvin: 4000, fixture: spot,  entity: light.example_kitchen_spot}
-  - {id: bedside,        at: [560, 340, 92],  kelvin: 2700, fixture: none,  entity: light.example_bedside}
-camera: {at: [25, 30, 150], look: [260, 210, 75]}
-views:  # named camera positions for flyTo
-  living:  {position: [25, 30, 150], target: [260, 210, 75]}
-  sofa:    {position: [30, 160, 105], target: [110, 250, 45]}
-  bedroom: {position: [250, 330, 170], target: [450, 440, 60]}
-  kitchen: {position: [420, 270, 160], target: [540, 60, 90]}
+  - {id: living_ceiling, at: [150, 150, 205], kelvin: 2700, level: 0.85, fixture: globe, entity: light.example_living_ceiling}
+  - {id: living_floor,   at: [275, 270, 160], kelvin: 2400, level: 1.0,  fixture: shade, entity: light.example_living_floor}
+  - {id: kitchen_spot,   at: [525, 150, 245], kelvin: 4000, level: 0.55, fixture: spot,  entity: light.example_kitchen_spot}
+  - {id: bedside,        at: [580, 515, 92],  kelvin: 2400, level: 0.9,  fixture: shade, entity: light.example_bedside}
+camera: {at: [30, 25, 140], look: [230, 200, 65]}
+views:  # named camera positions for flyTo, shown as rooms in the UI
+  Living:  {position: [30, 25, 140], target: [230, 200, 65]}
+  Sofa:    {position: [260, 40, 120], target: [120, 250, 60]}
+  Kitchen: {position: [430, 285, 165], target: [540, 60, 85]}
+  Bedroom: {position: [250, 320, 160], target: [470, 450, 55]}
