@@ -15,24 +15,29 @@ jobs:
         with:
           node-version: 22
       - run: cd sources && npm ci && npm test
-  card:
+  card:  # the card and the lab page bundle ../engine, so this job builds the engine too
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cd card && npm ci && npm run build && npm test
-      - run: cd card && npx playwright-core install --with-deps chromium-headless-shell && npm run test:e2e
-  engine:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci && npm run build
+      - run: npm ci
         working-directory: engine
+      - run: npm ci && npm run build && npm test
+        working-directory: card
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+        working-directory: card
+      - run: npm run test:e2e
+        working-directory: card
+      - run: npm run test:visual  # 3 fixed views on SwiftShader against card/test/ref
+        working-directory: card
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff
+          path: card/test/out
+          if-no-files-found: ignore
   exterior:
     runs-on: ubuntu-latest
     steps:

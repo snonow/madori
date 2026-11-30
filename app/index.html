@@ -11,9 +11,21 @@
   form { position: fixed; inset: 0; display: grid; place-content: center; gap: 12px; padding: 24px; font: 15px system-ui, sans-serif; color: #f5f5f7; }
   input, button { font: inherit; min-height: 44px; border-radius: 12px; border: 1px solid #fff3; background: #1c1e26; color: inherit; padding: 0 14px; }
   button { background: #f5f5f7; color: #111; cursor: pointer; }
+  #msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px; background: #0b0d12ee; white-space: pre-wrap; word-break: break-word; font: 14px/1.5 ui-monospace, monospace; color: #ff9b8a; z-index: 10; }
 </style>
 </head>
 <body>
+<div id="msg"></div>
+<script>
+// classic script: runs even when the module fails to load or parse, so every startup error is shown on the page
+(function () {
+  var m = document.getElementById('msg');
+  function fail(e) { m.style.display = 'flex'; m.textContent += (m.textContent ? '\n\n' : '') + (e && e.stack ? e.message + '\n' + e.stack : String(e && e.message || e)); }
+  addEventListener('error', function (e) { fail(e.error || e.message); });
+  addEventListener('unhandledrejection', function (e) { fail(e.reason); });
+  if (!document.createElement('canvas').getContext('webgl2')) fail('WebGL2 is not available in this browser, so the 3D view cannot start.');
+})();
+</script>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

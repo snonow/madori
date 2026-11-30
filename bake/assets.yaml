@@ -7,13 +7,16 @@ sofa:     {id: rough_linen,             px: 512}
 bed:      {id: cotton_jersey,           px: 512}
 wood:     {id: oak_veneer_01,           px: 512}
 laminate: {id: washed_grey_oak_veneer,  px: 512}
+rug:      {id: wool_boucle,             px: 512}
 
 # CC0 models from Poly Haven (https://polyhaven.com/license, CC0 1.0): the 1k glTF is cached in ~/.cache/madori, never committed.
 # A furniture item with `model: <id>` uses one of these; without it the parametric piece is built.
-models:
-  sofa_02:                 {licence: CC0-1.0}   # sofa
-  ArmChair_01:             {licence: CC0-1.0}   # armchair
-  modern_coffee_table_01:  {licence: CC0-1.0}   # coffee table
-  GothicBed_01:            {licence: CC0-1.0}   # bed
-  potted_plant_01:         {licence: CC0-1.0}   # plant
-  desk_lamp_arm_01:        {licence: CC0-1.0}   # lamp
+models:  # a modern Scandinavian set; Poly Haven has no modern sofa, bed, rug or floor lamp, so those are parametric (bake/madori_bake.py)
+  modern_arm_chair_01:       {licence: CC0-1.0}   # armchair, oak frame
+  modern_coffee_table_01:    {licence: CC0-1.0}   # coffee table, oak and stone
+  side_table_01:             {licence: CC0-1.0}   # bedside table, oak
+  potted_plant_02:           {licence: CC0-1.0}   # plant
+  potted_plant_04:           {licence: CC0-1.0}   # succulent
+  ceramic_vase_01:           {licence: CC0-1.0}   # vase
+  wicker_basket_02:          {licence: CC0-1.0}   # blanket basket
+  hanging_picture_frame_01:  {licence: CC0-1.0}   # wall frame

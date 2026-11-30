@@ -2,7 +2,11 @@
   "name": "madori-engine",
   "private": true,
   "type": "module",
-  "scripts": {"build": "vite build", "dev": "vite"},
-  "dependencies": {"n8ao": "1.9.4", "postprocessing": "6.36.7", "three": "0.170.0"},
-  "devDependencies": {"vite": "^6.0.0", "vite-plugin-singlefile": "^2.0.0"}
+  "scripts": {},
+  "dependencies": {
+    "n8ao": "1.9.4",
+    "postprocessing": "6.36.7",
+    "three": "0.170.0"
+  },
+  "description": "Madori viewer (src/viewer.js); bundled by ../card, which has the build."
 }

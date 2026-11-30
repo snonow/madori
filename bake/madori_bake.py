@@ -9,6 +9,7 @@ Output glb: PBR materials on UV0 (real-world scale), one lightmap UV (UV1), name
 maps and the reflection probe as embedded images indexed in asset.extras.madori.
 """
 import json
+import os
 import sys
 
 try:
@@ -17,7 +18,9 @@ except ImportError:
     bpy = None
 
 # lightmap px, Cycles samples, weak sky of the base map, default daylight level, sun strength, sky colour
-SIZE, SAMPLES, BASE_SKY, DAY, SUN, SKY = 2048, 128, 0.05, 0.25, 3, (0.6, 0.75, 1.0)
+# (MADORI_SIZE / MADORI_SAMPLES shrink a bake for quick layout checks.) Default look: an early evening, dusk sky, lamps on.
+SIZE, SAMPLES = int(os.environ.get("MADORI_SIZE", 2048)), int(os.environ.get("MADORI_SAMPLES", 128))
+BASE_SKY, DAY, SUN, SKY = 0.05, 0.12, 3, (0.5, 0.6, 0.9)
 LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
 
 
@@ -155,7 +158,7 @@ def build():
 
     # plain materials: colour, roughness. The rest comes from the Poly Haven textures.
     PLAIN = {"trim": ("#f3f1ec", 0.35), "ceiling": ("#f4f2ee", 0.9), "ceramic": ("#ece8e1", 0.2), "leaf": ("#3f6b3a", 0.5),
-             "metal": ("#9a9a96", 0.3)}
+             "metal": ("#9a9a96", 0.3), "ink": ("#33414d", 0.6), "clay": ("#b8714f", 0.7), "brass": ("#b79a62", 0.35)}
     slots = []
 
     def mat(name):
@@ -163,11 +166,13 @@ def build():
             slots.append(name)
         return slots.index(name)
 
+    ZO = [0]  # z offset (cm) of the parametric piece being built: props that stand on a surface
+
     def box(x0, y0, z0, x1, y1, z1, m, bev=0.4, M=None):
         """cm box, bevelled so the edges catch light; M (metres) places rotated parts such as door leaves."""
         vs = bmesh.ops.create_cube(bm, size=1)["verts"]
         for v in vs:
-            v.co = Vector((x1 if v.co.x > 0 else x0, y1 if v.co.y > 0 else y0, z1 if v.co.z > 0 else z0)) / 100
+            v.co = Vector((x1 if v.co.x > 0 else x0, y1 if v.co.y > 0 else y0, (z1 if v.co.z > 0 else z0) + ZO[0])) / 100
         if M:
             bmesh.ops.transform(bm, matrix=M, verts=vs)
         for f in {f for v in vs for f in v.link_faces}:
@@ -298,13 +303,38 @@ def build():
         legs(x0, y0, x1, y1, h - 3, "wood", 5, 5)
 
     def bed(x0, y0, x1, y1, h):
-        box(x0, y0, 8, x1, y1, 28, "wood", 0.6)
-        box(x0 - 2, y1 - 4, 8, x1 + 2, y1, 105, "wood", 1)             # headboard
-        legs(x0, y0, x1, y1, 8, "wood", 2, 6)
-        box(x0 + 2, y0 + 2, 28, x1 - 2, y1 - 4, h, "bed", 4)           # mattress
-        box(x0 + 3, y0 + 3, h, x1 - 3, y1 - 75, h + 6, "bed", 3)       # duvet
-        for px0 in (x0 + 12, (x0 + x1) / 2 + 4):
-            box(px0, y1 - 48, h, px0 + (x1 - x0) / 2 - 16, y1 - 8, h + 13, "bed", 5)
+        box(x0, y0, 10, x1, y1, 26, "wood", 0.6)                       # low oak platform
+        box(x0 + 6, y0 + 6, 0, x1 - 6, y1 - 6, 10, "ink", 0.3)         # shadow gap
+        box(x0 - 2, y1 - 6, 10, x1 + 2, y1, 95, "sofa", 3)             # linen headboard
+        box(x0 + 2, y0 + 2, 26, x1 - 2, y1 - 6, h, "bed", 4)           # mattress
+        box(x0 + 3, y0 + 3, h, x1 - 3, y1 - 70, h + 6, "sofa", 3)      # linen duvet
+        box(x0 + 3, y0 + 28, h + 6, x1 - 3, y0 + 62, h + 8.5, "rug", 1)  # folded wool throw
+        for px0 in (x0 + 10, (x0 + x1) / 2 + 3):
+            box(px0, y1 - 46, h, px0 + (x1 - x0) / 2 - 13, y1 - 10, h + 12, "bed", 5)
+
+    def rug(x0, y0, x1, y1, h):
+        box(x0, y0, 0.1, x1, y1, h, "rug", 0.4)
+
+    def throw(x0, y0, x1, y1, h):
+        box(x0, y0, 0, x1, y1, h, "rug", 1)
+
+    def books(x0, y0, x1, y1, h):  # h = the pile's height; three books
+        for i, (m, a) in enumerate((("sofa", 0), ("ink", 1), ("clay", -1))):
+            box(x0 + a, y0 + a, i * h / 3, x1 - a, y1 - a, (i + 1) * h / 3, m, 0.3)
+
+    def floorlamp(x0, y0, x1, y1, h):  # h = the pole's top, the shade fixture sits there
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        solid("cone", "brass", Matrix.Translation((cx / 100, cy / 100, 0.01)), cap_ends=True, segments=32, radius1=0.14, radius2=0.14, depth=0.02)
+        box(cx - 0.6, cy - 0.6, 2, cx + 0.6, cy + 0.6, h, "brass", 0.2)
+
+    def tablelamp(x0, y0, x1, y1, h):  # h = the body's height, the shade fixture sits above it
+        solid("cone", "ceramic", Matrix.Translation(((x0 + x1) / 200, (y0 + y1) / 200, (h / 2 + ZO[0]) / 100)), cap_ends=True, segments=24,
+              radius1=0.07, radius2=0.05, depth=h / 100)
+
+    def pendant(x0, y0, x1, y1, h):  # h = z of the cord's lower end (the globe fixture hangs from it)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        box(cx - 0.25, cy - 0.25, h, cx + 0.25, cy + 0.25, H, "ink", 0)
+        box(cx - 4, cy - 4, H - 2, cx + 4, cy + 4, H, "trim", 0.3)
 
     def nightstand(x0, y0, x1, y1, h):
         box(x0, y0, 6, x1, y1, h, "laminate", 0.5)
@@ -340,12 +370,14 @@ def build():
                 @ Matrix.Translation((0, 0, 0.28)) @ Matrix.Diagonal((1, 0.28, 0.85 + 0.15 * (i % 2), 1))
             solid("cone", "leaf", M, cap_ends=True, segments=10, radius1=0.09, radius2=0.0, depth=(h - 25) / 100 * 0.9)
 
-    kinds = dict(sofa=sofa, table=table, bed=bed, nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant)
+    kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed, nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant)
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"] or f["kind"] not in kinds:
             continue  # a model is added after the walls are welded; kind "lamp" exists only as a model
         (x, y), (w, d, h) = f["at"], f["size"]
+        ZO[0] = f.get("z", 0)
         kinds[f["kind"]](x - w / 2, y - d / 2, x + w / 2, y + d / 2, h)
+        ZO[0] = 0
 
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)  # weld the boxes: no cracks, fewer lightmap islands
     bm.normal_update()
@@ -366,9 +398,7 @@ def build():
             u, v = (c.y, c.z) if ax == 0 else (c.x, c.z) if ax == 1 else (c.x, c.y)
             lp[uv0].uv = (u / sz, v / sz)
 
-    MAXTRIS = 30000  # models above this are decimated (collapse keeps UVs)
-
-    def model(path, mid, x0, y0, x1, y1, z, h, rot):
+    def model(path, mid, x0, y0, x1, y1, z, h, rot, MAXTRIS=8000):
         """Import a Poly Haven glTF, decimate, fit it to the box (x0..x1, y0..y1, z..z+h; cm) and append it to the home mesh."""
         before = set(bpy.data.objects)
         bpy.ops.import_scene.gltf(filepath=path)
@@ -406,7 +436,6 @@ def build():
             bm.from_mesh(ev)
             bpy.data.meshes.remove(ev)
         vs = [v for v in bm.verts if v not in old_v]
-        bmesh.ops.rotate(bm, verts=vs, cent=(0, 0, 0), matrix=Matrix.Rotation(math.radians(rot), 3, "Z"))
         lo = Vector(map(min, zip(*(v.co for v in vs))))
         hi = Vector(map(max, zip(*(v.co for v in vs))))
         box_cm = Vector(((x1 - x0) / 100, (y1 - y0) / 100, h / 100))
@@ -415,6 +444,7 @@ def build():
         for v in vs:  # centre on the footprint, feet on z
             c = v.co
             v.co = Vector(((c.x - (lo.x + hi.x) / 2) * k.x + to.x, (c.y - (lo.y + hi.y) / 2) * k.y + to.y, (c.z - lo.z) * k.z + to.z))
+        bmesh.ops.rotate(bm, verts=vs, cent=to, matrix=Matrix.Rotation(math.radians(rot), 3, "Z"))  # the box is the unrotated footprint
         for o in new:
             bpy.data.objects.remove(o)
         print(f"model {mid}: span {tuple(round(x, 2) for x in hi - lo)} {len(vs)} verts, {tris} tris -> {min(tris, MAXTRIS)}, scale {tuple(round(x, 2) for x in k)}", flush=True)
@@ -422,7 +452,7 @@ def build():
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"]:
             (x, y), (w, d, h) = f["at"], f["size"]
-            model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0))
+            model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0), f.get("tris", 8000))
 
     me = bpy.data.meshes.new("home")
     bm.to_mesh(me)
@@ -649,8 +679,8 @@ def build():
     # reflection probe: equirect panorama from the main room, everything on at the default levels
     sky.inputs["Strength"].default_value = BASE_SKY + DAY
     sun.energy = SUN * DAY
-    for i, d in lights.items():
-        d.energy, d.color = 200, rgbs[i]
+    for l in cfg["lamps"]:
+        lights[l["id"]].energy, lights[l["id"]].color = 200 * l.get("level", 1), rgbs[l["id"]]
     r0 = cfg["rooms"][0]["rect"]
     cam.location = Vector(cfg.get("probe", (r0[0] + r0[2] / 2, r0[1] + r0[3] / 2, 130))) / 100
     cam.rotation_euler = (math.pi / 2, 0, -math.pi / 2)
@@ -668,7 +698,7 @@ def build():
     (out / "extras.json").write_text(json.dumps({"madori": {
         "base": dict(maps["base"], level=1, sky=[c * k * BASE_SKY for c in SKY]),
         "daylight": dict(maps["daylight"], level=DAY, sky=[c * k for c in SKY]),
-        "lamps": {i: dict(maps[i], rgb=rgbs[i]) for i in rgbs},
+        "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1)) for l in cfg["lamps"]},
         "env": {"texture": "env", "gain": gain},
         "camera": cfg["camera"], "views": cfg.get("views", {})}}))
 

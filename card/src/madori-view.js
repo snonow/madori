@@ -1,6 +1,6 @@
 import { LitElement, html, css, nothing } from 'lit';
 import { boundLamps, actionFor, mergeEffects, viewStatus, sheetModel, hotspotStyle, rgbCss, flightMs, KELVIN } from './logic.js';
-import { createViewer as stubViewer } from './stub-viewer.js';
+import { createViewer as engineViewer } from '../../engine/src/viewer.js';
 
 const name = (entity, b) => b?.params?.name ?? entity.split('.')[1].replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -9,7 +9,8 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
  * <madori-view> props:
  *   config   {glb, quality?, bindings:{entity:{effect}}, scenes:[{name, entity}], views?, stub?}
  *   registry createRegistry(...) result
- *   createViewer  engine factory (defaults to the stub until engine/src/viewer.js is wired in)
+ *   createViewer  viewer factory; defaults to the real engine (stub-viewer.js is a stand-in for unit tests)
+ * Fires `madori-ready` ({detail: viewer}) once the scene is up.
  */
 export class MadoriView extends LitElement {
   static properties = {
@@ -27,8 +28,9 @@ export class MadoriView extends LitElement {
     this._stop();
     this._error = this._viewer = undefined;
     try {
-      const make = this.createViewer ?? stubViewer;
+      const make = this.createViewer ?? engineViewer;
       const viewer = await make({ canvas: this.renderRoot.querySelector('canvas'), glbUrl: this.config.glb, quality: this.config.quality, stub: this.config.stub });
+      viewer.onContextLost?.((e) => { this._error = e; });
       this._offRender = viewer.onRender(() => this._follow());
       this._offReg = this.registry.subscribe((effects) => {
         for (const [entity, fx] of Object.entries(effects)) {
@@ -38,11 +40,20 @@ export class MadoriView extends LitElement {
       });
       Object.assign((viewer.views ??= {}), this.config.views);
       this._viewer = viewer;
-      this._view = Object.keys(viewer.views ?? {})[0];
+      this._view = this._rooms(viewer)[0];
+      this.dispatchEvent(new CustomEvent('madori-ready', { detail: viewer }));
     } catch (e) { this._error = e; }
   }
 
+  // the engine's `default` view is the first named one: show rooms only
+  _rooms(viewer) {
+    const names = Object.keys(viewer?.views ?? {});
+    return names.length > 1 ? names.filter((n) => n !== 'default') : names;
+  }
+
   _stop() { this._offReg?.(); this._offRender?.(); this._viewer?.dispose(); this._viewer = undefined; }
+
+  updated() { if (this._viewer) this._follow(); } // new hotspots start at the right place, not (0, 0)
 
   _follow() {
     for (const el of this.renderRoot.querySelectorAll('.hs')) {
@@ -56,7 +67,7 @@ export class MadoriView extends LitElement {
   get _lamps() { return this._viewer ? boundLamps(this._viewer.lamps, this.config.bindings) : []; }
 
   _tap(e) {
-    if (e.target !== e.currentTarget) return;
+    if (e.target !== e.currentTarget || Math.hypot(e.clientX - this._down?.[0], e.clientY - this._down?.[1]) > 6) return; // a drag orbits, it does not tap
     const r = e.currentTarget.getBoundingClientRect();
     const id = this._viewer?.pick(e.clientX - r.left, e.clientY - r.top);
     if (id) this._openLamp(id);
@@ -83,17 +94,20 @@ export class MadoriView extends LitElement {
     const next = new Set(this._busy); next.delete(s.entity); this._busy = next;
   }
 
-  _fly(key) {
+  _fly(key) { this.go(key, flightMs(reduced())); }
+  /** Fly to a named view (a room); ms 0 jumps. */
+  go(key, ms = 0) {
+    if (!this._viewer?.views[key]) return;
     this._view = key;
-    this._viewer.flyTo(this._viewer.views[key], flightMs(reduced()));
+    this._viewer.flyTo(this._viewer.views[key], ms);
   }
 
   render() {
     const { status, message } = viewStatus({ viewer: this._viewer, error: this._error, lamps: this._lamps });
     const scenes = this.config?.scenes ?? [];
-    const views = Object.keys(this._viewer?.views ?? {});
+    const views = this._rooms(this._viewer);
     return html`
-      <canvas @pointerup=${this._tap}></canvas>
+      <canvas @pointerdown=${(e) => (this._down = [e.clientX, e.clientY])} @pointerup=${this._tap}></canvas>
       ${status === 'loading' ? html`<div class="state" role="status"><div class="spin"></div>Loading your home…</div>` : nothing}
       ${status === 'error' ? html`<div class="state" role="alert"><b>Couldn't start the 3D view</b><span>${message}</span><button class="pill" @click=${() => this._start()}>Try again</button></div>` : nothing}
       ${status === 'empty' ? html`<div class="state" role="status"><b>No lights are connected yet</b><span>Add a binding for each lamp in the card configuration.</span></div>` : nothing}
