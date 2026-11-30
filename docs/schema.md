@@ -1,0 +1,96 @@
+# YAML schema
+
+What `bake/madori_bake.py` reads. Every field below was checked against the code; a key the bake does not read is
+listed as ignored, so you do not rely on it. [`examples/sample-flat.yaml`](../examples/sample-flat.yaml) is a full example.
+
+**Units and axes**: centimetres. `x` to the right, `y` forward (into the plan), `z` up, origin wherever you like (usually a
+corner). Rooms, walls and openings are axis aligned.
+
+**Silent failures to know**: an unknown key is ignored, and a furniture item whose `kind` is not parametric and has no
+usable `model` is skipped without a message. Check the bake log and the reference render.
+
+## Top level
+
+| Key | Required | Meaning |
+|---|---|---|
+| `height` | yes | Room height, cm. |
+| `wall` | yes | Wall thickness, cm. |
+| `rooms` | yes | List of floors, see below. |
+| `walls` | yes | List of wall centre lines. |
+| `lamps` | yes | List of lamps. At least one is needed for the light maps to mean anything. |
+| `camera` | yes | First view and the reference render. |
+| `doors`, `windows`, `furniture` | no | Default to empty. |
+| `views` | no | Named camera views, copied unchanged into the GLB. |
+| `probe` | no | `[x, y, z]` cm of the reflection probe. Default: the centre of the first room at z = 130. |
+| `name` | ignored | The output name is the YAML file name without extension. |
+
+## `rooms[]`
+
+| Key | Required | Meaning |
+|---|---|---|
+| `rect` | yes | `[x, y, width, depth]` of the floor. |
+| `floor` | yes | A material name. The sample uses `parquet` and `tile`; the names are those of `bake/assets.yaml` (textured) plus the plain materials in the script. |
+| `id`, `name` | ignored | For humans. The UI lists `views`, not rooms. |
+
+The ceiling is one plane over the bounding box of all walls, hidden when seen from above.
+
+## `walls[]`
+
+Each wall is `[x0, y0, x1, y1]`, the centre line. It must be horizontal (`y0 == y1`) or vertical; a diagonal wall is
+treated as vertical and comes out wrong. Skirting and door architraves go on the room side only, so an outer wall has none outside. Walls may touch
+and cross; the bake welds them.
+
+## `doors[]` and `windows[]`
+
+| Key | Required | Meaning |
+|---|---|---|
+| `at` | yes | `[x, y]` on a wall centre line (within 1 cm, and inside the wall's length). An opening that matches no wall is dropped silently. |
+| `w` | yes | Width, cm. |
+| `h` | yes | Height, cm. |
+| `sill` | no | Height of the bottom, cm. Doors: `0`. Windows: `90`. |
+
+Doors get an architrave and a leaf ajar at 72 degrees. Windows get a frame, glass, a sill board and curtains; a window 100 cm
+or wider also gets a middle mullion.
+
+## `furniture[]`
+
+| Key | Required | Meaning |
+|---|---|---|
+| `kind` | yes | Selects a parametric piece, see below. |
+| `at` | yes | `[x, y]` of the footprint centre. |
+| `size` | yes | `[width, depth, height]`. For a model, the box the model is stretched to fit (not uniform: it is scaled per axis). |
+| `z` | no | Height of the base, cm, to stand on a surface. Default `0`. |
+| `model` | no | A model id listed under `models:` in `bake/assets.yaml` (Poly Haven, CC0). It replaces the parametric piece. |
+| `rot` | no | Degrees about `z`. **Models only**; parametric pieces ignore it. Default `0`. |
+| `tris` | no | Triangle cap for a model, decimated above it. Default `8000`. |
+| `id` | ignored | For humans. |
+
+Parametric kinds: `sofa`, `table`, `bed`, `nightstand`, `wardrobe`, `counter`, `plant`, `rug`, `throw`, `books`,
+`floorlamp`, `tablelamp`, `pendant`. Any other `kind` (the sample uses `frame`, `vase`, `basket` and `succulent`) draws something only when it has a `model`. A model is placed with its front toward -y before `rot`.
+
+Models available out of the box: `modern_arm_chair_01`, `modern_coffee_table_01`, `side_table_01`, `potted_plant_02`,
+`potted_plant_04`, `ceramic_vase_01`, `wicker_basket_02`, `hanging_picture_frame_01`.
+Adding one means adding its Poly Haven id to `assets.yaml`.
+
+## `lamps[]`
+
+Each lamp is one point light (radius 8 cm) with its own light map.
+
+| Key | Required | Meaning |
+|---|---|---|
+| `id` | yes | Unique name. It names the light map and the glTF nodes `lamp_<id>` and `fixture_<id>`. |
+| `at` | yes | `[x, y, z]` cm. |
+| `kelvin` | no | Colour temperature of the baked colour. Default `3000`. |
+| `level` | no | Brightness the viewer starts with (1 = full), also used for this lamp in the reflection probe. The light map itself is always baked at full power, so `level` can be changed later without a rebake only through the viewer. Default `1`. |
+| `fixture` | no | The visible emissive part: `globe` (sphere, 13 cm radius), `spot` (disc in the ceiling), `none` (nothing, a model is the shade). Anything else, or absent, gives a table-lamp frustum shade. |
+| `entity` | no | The Home Assistant entity the card binds this lamp to, for example `light.living_room_ceiling`. Default empty (the lamp then cannot be controlled from the card). |
+
+## `camera` and `views`
+
+`camera: {at: [x, y, z], look: [x, y, z]}` is the first view and the reference render.
+`views: {Name: {position: [x, y, z], target: [x, y, z]}}` are the named views; the card shows them as room buttons and
+flies between them. Values are centimetres in the same axes as the plan.
+
+## What the bake does not model
+
+Multiple floors, slanted or curved walls, ceiling lights other than point lamps, and stairs.
