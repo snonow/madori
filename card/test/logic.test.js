@@ -51,17 +51,7 @@ test('hassOrigin accepts http(s) addresses only and drops path and credentials',
   for (const bad of ['javascript:alert(1)', 'ftp://x', 'nonsense', '']) assert.equal(hassOrigin(bad), null, bad);
 });
 
-import { dollhouse, isCut, cutHeight, mood, governor, stepDown, smoothstep } from '../../engine/src/util.js';
-test('dollhouse: above the centre at 50 degrees, the whole rectangle in frame', () => {
-  const v = dollhouse([0, 0, 600, 400], [0, 1], { fov: 45, aspect: 2 });
-  assert.deepEqual(v.target, [300, 200, 0]);
-  const d = Math.hypot(...v.position.map((p, i) => p - v.target[i])), r = Math.hypot(600, 400) / 2;
-  assert.ok(Math.abs(Math.asin(v.position[2] / d) * 180 / Math.PI - 50) < 1e-6, 'elevation');
-  assert.ok(v.position[1] < 200 && v.position[0] === 300, 'behind the centre along dir');
-  assert.ok(r / d <= Math.sin(22.5 * Math.PI / 180) + 1e-9, 'fits');
-  assert.equal(Math.round(dollhouse([0, 0, 100, 100], [1, 0]).position[2]), Math.round(450 * Math.sin(50 * Math.PI / 180)), 'never closer than min');
-});
-
+import { isCut, cutHeight, mood, governor, stepDown, smoothstep } from '../../engine/src/util.js';
 test('isCut: the near walls go down to the cut height, the far wall stays', () => {
   const s = { dir: [0, -1], box: [0.15, -5.35, 6.35, -0.15], y: 1 }; // flat 0..6.5 x 0..-5.5 (three z), camera at +z looking -z
   assert.ok(isCut([3, 2, -0.05], s), 'near wall above the cut');
@@ -93,4 +83,47 @@ test('stepDown: post first, then pixel ratio, then stops', () => {
   assert.deepEqual(stepDown({ post: false, dpr: 1 }), { post: false, dpr: 0.75 });
   assert.equal(stepDown({ post: false, dpr: 0.75 }), null);
   assert.equal(smoothstep(0, 10, 5), 0.5);
+});
+
+import { frame } from '../../engine/src/util.js';
+test('frame: the points fill the region, portrait and landscape, a sheet leaves the bottom out', () => {
+  const pts = [];
+  for (const x of [0, 650]) for (const y of [0, 550]) for (const z of [0, 100]) pts.push([x, y, z]);
+  for (const [aspect, region] of [[390 / 844, [-0.92, -0.5, 0.92, 0.85]], [844 / 390, [-0.92, -0.85, 0.92, 0.85]]]) {
+    const { position: C, target: T } = frame(pts, [1, 1], { aspect, region });
+    // project with a plain look-at camera
+    const f = T.map((v, i) => v - C[i]), lf = Math.hypot(...f), F = f.map((v) => v / lf);
+    const R = [F[1], -F[0], 0].map((v) => v / Math.hypot(F[0], F[1])), U = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
+    const ty = Math.tan(22.5 * Math.PI / 180), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const ndc = pts.map((p) => { const d = p.map((v, i) => v - C[i]), z = dot(d, F); return [dot(d, R) / (z * ty * aspect), dot(d, U) / (z * ty)]; });
+    const xs = ndc.map((p) => p[0]), ys = ndc.map((p) => p[1]), eps = 0.02;
+    assert.ok(Math.min(...xs) >= region[0] - eps && Math.max(...xs) <= region[2] + eps && Math.min(...ys) >= region[1] - eps && Math.max(...ys) <= region[3] + eps, 'inside the region');
+    const fill = Math.max((Math.max(...xs) - Math.min(...xs)) / (region[2] - region[0]), (Math.max(...ys) - Math.min(...ys)) / (region[3] - region[1]));
+    assert.ok(fill > 0.97, `fills the region (${fill})`);
+    assert.ok(C[2] > 100, 'above the flat');
+  }
+});
+
+import { roomOf, groupModel, sceneCalls, strings } from '../src/logic.js';
+test('roomOf: inside a room, else the nearest', () => {
+  const rooms = [{ name: 'A', rect: [0, 0, 100, 100] }, { name: 'B', rect: [100, 0, 100, 100] }];
+  assert.equal(roomOf([50, 50], rooms), 'A');
+  assert.equal(roomOf([150, 50], rooms), 'B');
+  assert.equal(roomOf([230, 50], rooms), 'B');
+  assert.equal(roomOf([0, 0], []), null);
+});
+test('groupModel: any on, mean of the lit, unavailable left out', () => {
+  assert.deepEqual(groupModel([{ on: true, intensity: 0.2 }, { on: true, intensity: 0.6 }, { on: false }, { on: false, available: false }, undefined]),
+    { on: true, brightness: 40, count: 5, lit: 2, available: 3 });
+  assert.equal(groupModel([{ on: false }]).on, false);
+});
+test('sceneCalls: HA scene, lights map, all off', () => {
+  assert.deepEqual(sceneCalls({ entity: 'scene.example' }, []), [['scene.example', 'turn_on', {}]]);
+  assert.deepEqual(sceneCalls({ lights: { 'light.a': { brightness_pct: 40 }, 'light.b': false } }, []), [['light.a', 'turn_on', { brightness_pct: 40 }], ['light.b', 'turn_off', {}]]);
+  assert.deepEqual(sceneCalls({ off: true }, ['light.a']), [['light.a', 'turn_off', {}]]);
+});
+test('strings: yaml language, else English', () => {
+  assert.equal(strings('fr-FR').allOff, 'Tout éteindre');
+  assert.equal(strings('xx').allOff, 'All off');
+  assert.equal(strings('fr').lights(3, 1), '3 lumières · 1 allumée');
 });

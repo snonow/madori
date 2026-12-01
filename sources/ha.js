@@ -25,9 +25,14 @@ export function haSource({ connection, auth, hassUrl } = {}) {
     return createConnection({ auth: auth ?? (await getAuth({ hassUrl })) });
   })());
   const emit = (changed) => changed.length && subs.forEach((cb) => cb(changed.map((t) => structuredClone(t))));
-  let unsubHA;
+  let unsubHA, status = 'connecting';
+  const watchers = new Set(), setStatus = (s) => { if (s !== status) { status = s; watchers.forEach((cb) => cb(s)); } };
 
+  // 'online' | 'offline': the library reconnects by itself, the view says what it shows meanwhile (the last known states)
   const start = () => connect().then((c) => {
+    setStatus('online');
+    c.addEventListener('ready', () => setStatus('online'));
+    c.addEventListener('disconnected', () => setStatus('offline'));
     unsubHA = subscribeEntities(c, (entities) => {
       const changed = [];
       for (const [id, e] of Object.entries(entities)) {
@@ -39,7 +44,7 @@ export function haSource({ connection, auth, hassUrl } = {}) {
       }
       emit(changed);
     });
-  });
+  }, () => setStatus('offline'));
 
   return {
     subscribe(cb) {
@@ -51,6 +56,8 @@ export function haSource({ connection, auth, hassUrl } = {}) {
         if (!subs.size) { unsubHA?.(); unsubHA = undefined; }
       };
     },
+    /** cb('online' | 'offline') on every change, and at once with the current one when known. */
+    onStatus(cb) { watchers.add(cb); if (status !== 'connecting') cb(status); return () => watchers.delete(cb); },
     /** Close the connection if this source opened it (not for a borrowed hass.connection). */
     close: async () => { if (!connection) (await conn)?.close(); },
     async act(id, action, params = {}) {

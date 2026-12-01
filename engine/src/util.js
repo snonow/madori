@@ -3,13 +3,31 @@
 export const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /**
- * Dollhouse view of a plan rectangle [x, y, w, d] (cm): looks at its centre from `el` degrees up, along the plan direction `dir` [dx, dy],
- * far enough for the rectangle's circle to fit a camera of vertical `fov` (deg) and `aspect`, and never closer than `min` cm.
+ * Frame a set of points (cm, yaml axes) so they fill a screen region: the camera looks along the plan direction `dir` [dx, dy] from
+ * `el` degrees up (vertical `fov` deg, `aspect` w/h); `region` [x0, y0, x1, y1] is the part of the screen to fill, in NDC (-1..1, y up),
+ * so a sheet over the bottom of the screen is left out. Iterates: centre the points' screen box on the region, then dolly by the ratio of
+ * the sizes (perspective makes one step inexact). Returns {position, target} (cm), the target at the depth of the points' centre.
  */
-export function dollhouse([x, y, w, d], dir, {fov = 45, aspect = 16 / 9, el = 50, min = 450} = {}) {
-  const half = Math.atan(Math.tan(fov * Math.PI / 360) * Math.min(1, aspect)), dist = Math.max(min, Math.hypot(w, d) / 2 / Math.sin(half));
-  const l = Math.hypot(...dir) || 1, e = el * Math.PI / 180, h = dist * Math.cos(e) / l;
-  return {position: [x + w / 2 - dir[0] * h, y + d / 2 - dir[1] * h, dist * Math.sin(e)], target: [x + w / 2, y + d / 2, 0]};
+export function frame(points, dir, {fov = 45, aspect = 1, el = 55, region = [-1, -1, 1, 1], min = 250} = {}) {
+  const l = Math.hypot(...dir) || 1, e = el * Math.PI / 180, ty = Math.tan(fov * Math.PI / 360), tx = ty * aspect;
+  const f = [dir[0] / l * Math.cos(e), dir[1] / l * Math.cos(e), -Math.sin(e)], r = [f[1], -f[0], 0].map((v) => v / Math.hypot(f[0], f[1]));
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], c = [0, 1, 2].map((i) => points.reduce((s, p) => s + p[i], 0) / points.length);
+  let C = c.map((v, i) => v - f[i] * 1000), depth = 1000;
+  for (let k = 0; k < 12; k++) {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of points) {
+      const d = [p[0] - C[0], p[1] - C[1], p[2] - C[2]], z = dot(d, f), x = dot(d, r) / (z * tx), y = dot(d, u) / (z * ty);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+    }
+    depth = dot([c[0] - C[0], c[1] - C[1], c[2] - C[2]], f);
+    const s = Math.max((x1 - x0) / (region[2] - region[0]), (y1 - y0) / (region[3] - region[1]));
+    const dx = ((x0 + x1) - (region[0] + region[2])) / 2 * depth * tx, dy = ((y0 + y1) - (region[1] + region[3])) / 2 * depth * ty;
+    const next = Math.max(min, depth * s);
+    C = C.map((v, i) => v + r[i] * dx + u[i] * dy + f[i] * (depth - next));
+  }
+  depth = dot([c[0] - C[0], c[1] - C[1], c[2] - C[2]], f);
+  return {position: C, target: C.map((v, i) => v + f[i] * depth)};
 }
 
 /**
