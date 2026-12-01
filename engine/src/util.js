@@ -40,8 +40,11 @@ export const isCut = (p, {dir, box, y}) => {
   return p[1] > y && x > box[0] && x < box[2] && z > box[1] && z < box[3];
 };
 
-/** Cut height (m) for a camera at height camY: 1 m above the floor from above the ceiling, rising back to full walls as the camera comes down. */
-export const cutHeight = (camY, floor, top) => top + 0.1 + (floor + 1 - top - 0.1) * smoothstep(top - 0.3, top + 1.2, camY);
+/**
+ * Cut height (m) for a camera at height camY: 1 m above the floor for any camera looking down from above head height (every framing,
+ * even a close one just under the ceiling), full walls for a camera at eye level or lower (a yaml eye-level view, the street).
+ */
+export const cutHeight = (camY, floor, top) => top + 0.1 + (floor + 1 - top - 0.1) * smoothstep(floor + 1.7, floor + 2.2, camY);
 
 /** The mood for a sun elevation (deg): day 0..1 (blue sky), night 0..1 (dark style). Between both is the dusk of style A. */
 export const mood = el => ({day: smoothstep(2, 15, el), night: 1 - smoothstep(-9, -3, el)});

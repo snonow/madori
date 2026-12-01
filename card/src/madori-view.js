@@ -140,7 +140,7 @@ export class MadoriView extends LitElement {
   _back() { const from = this._sel; this._select(null).then(() => from?.lamp && this.renderRoot.querySelector(`.hs[data-key="l:${from.lamp}"]`)?.focus()); }
 
   _tap(e) {
-    if (e.target !== e.currentTarget || Math.hypot(e.clientX - this._down?.[0], e.clientY - this._down?.[1]) > 6) return; // a drag orbits, it does not tap
+    if (e.target !== e.currentTarget || Math.hypot(e.clientX - this._down?.[0], e.clientY - this._down?.[1]) > 6) return; // a drag is not a tap (and moves nothing: the camera is not free, ADR 8)
     const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this._viewer;
     if (!v) return;
     if (this.config.place && v.placeAt) { const o = v.placeAt(x, y); if (o) this._say(`${this._t.place}\n"offset": [${o.join(', ')}]`, 60000); return; }
@@ -298,7 +298,7 @@ export class MadoriView extends LitElement {
   static styles = css`
     :host { display: block; position: relative; overflow: hidden; min-height: 320px; height: 100%; background: #0b0d12; color: #f5f5f7;
       font: 15px/1.4 system-ui, -apple-system, sans-serif; letter-spacing: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-    canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; } /* no pan or pinch over the 3D */
     .glass { background: rgba(26,28,36,.62); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
       border: 1px solid rgba(255,255,255,.1); border-top-color: rgba(255,255,255,.22); box-shadow: 0 12px 40px rgba(0,0,0,.4); }
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .glass { background: #1c1e26; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: #fff6; } }

@@ -67,8 +67,8 @@ Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain 
 ## Using it
 
 - The view opens on the whole flat, framed to fill the screen above the dock (portrait or landscape). The ceiling is off and the
-  walls between you and the rooms are cut down to 1 m. Drag to orbit, pinch to zoom: the camera stays above the floor, out of the
-  walls and on the flat.
+  walls between you and the rooms are cut down to 1 m. The camera is never free ([ADR 8](adr/0008-fixed-camera.md)): no drag,
+  pinch or wheel moves it, only taps on rooms and Back. The angle is the yaml `camera` direction, `camera.elevation` degrees up.
 - **Tap a room**: it is tinted, the camera eases to it and a sheet drives all its lights at once: on/off, brightness, warm to cool
   white, and colour swatches. The lights of a room are the bound lamps inside its `rect` (a lamp on a wall goes to the nearest room).
 - **Tap a lamp dot**: the same sheet for that lamp only; its room name at the top goes back to the whole room.

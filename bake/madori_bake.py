@@ -12,8 +12,13 @@ Optional yaml keys for real homes (all default to the old behaviour):
   furniture[] rot (deg about z, around the footprint centre) turns parametric pieces too; kind `block` is a plain box with
               `material:` (a palette name), for sinks, mats, curtains; on a model, `material:` paints the whole model
   lamps[]     lumens (default 800; 800 lm = 200 Blender watts), beam (deg: a spot cone, the lumens are focused into it)
-  furniture[] wall: true hangs a `tv` on the wall
+  furniture[] wall: true hangs a `tv` on the wall; kind `noren` takes panels (default 2), kind `closet` is a built-in wardrobe
+  doors[]     open (deg, default 72; 0 = closed), hinge (start | end: the jamb at the low or high end along the wall), swing (1 | -1:
+              the leaf opens toward +y / +x across the wall, or the other side)
+  lamps[]     fixture bar (a light bar on a wall: length cm, facing [dx, dy] the way it shines), dome (a flush ceiling light);
+              size: a globe's diameter (cm, default 26)
   presets     name: [sRGB hex, roughness, metallic?] materials of your own (style.palette sets the colour only)
+  style.cut   material names the dollhouse cuts with the walls (what clads them: wall tiles)
   finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name (a preset: its real finish)
   exposure    multiplier on the automatic exposure (the all-on median is capped so a bright flat is not blown out)
 Output glb: flat materials (colour, roughness), one light map UV (TEXCOORD_0), named lamp/fixture nodes, and the light
@@ -33,6 +38,9 @@ except ImportError:
 SIZE, SAMPLES = int(os.environ.get("MADORI_SIZE", 2048)), int(os.environ.get("MADORI_SAMPLES", 128))
 BASE_SKY, DAY, SUN, SKY = 0.05, 0.12, 3, (0.5, 0.6, 0.9)
 EXPOSURE, MAX_MEDIAN = 2.6, 0.45  # radiance -> display, calibrated on examples/sample-flat.yaml (four 800 lm lamps); brightest median allowed
+SKY_EXPOSURE = 0.81  # the sky's light (daylight, base) is absolute: a noon is as bright with many lamps as with few (the sample's exposure)
+DAY_MEDIAN = 0.017   # ... and lifted (up to 6 times) until the daylight's median texel is the sample's: a flat lit by one small window still reads
+                     # as a bright day, not a dark one
 WATTS_800 = 200  # Blender watts of an 800 lm lamp
 LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
 
@@ -41,6 +49,41 @@ def inside(p, boxes, m=0.0):
     """p (x, y cm) strictly inside one of the boxes (x0, y0, x1, y1 cm) shrunk by m cm: m > 0 keeps a face lying on a box's side
     (float noise puts its centre a hair inside) out."""
     return any(a + m < p[0] < c - m and b + m < p[1] < d - m for a, b, c, d in boxes)
+
+
+def boxes(cfg):
+    """(name, (x0, y0, z0, x1, y1, z1) cm, assembly key) of every furniture footprint (rot in steps of 90 degrees swaps w and d) and wall, for clashes()."""
+    out = []
+    for i, f in enumerate(cfg.get("furniture", [])):
+        if f["kind"] in ("rug", "throw"):  # meant to lie under or over other pieces
+            continue
+        (x, y), (w, d, h), z = f["at"], f["size"], f.get("z", 0)
+        if round(f.get("rot", 0)) % 180 == 90:
+            w, d = d, w
+        key = f["material"] if f["kind"] == "block" else None  # blocks of one material are one assembly (posts and shelves)
+        out.append((f.get("id", f"furniture {i}"), (x - w / 2, y - d / 2, z, x + w / 2, y + d / 2, z + h), key))
+    for i, (ax, ay, bx, by, *t) in enumerate(cfg["walls"]):
+        t = (t[0] if t else cfg["wall"]) / 2
+        out.append((f"wall {i}", (min(ax, bx) - t, min(ay, by) - t, 0, max(ax, bx) + t, max(ay, by) + t, cfg["height"]), "wall"))
+    return out
+
+
+def clashes(cfg, tol=1.0):
+    """Pairs of boxes (furniture, walls) that go more than tol cm into each other on every axis, except inside a door or window
+    opening (a rod across a doorway), wall against wall, blocks of one material (an assembly) and rugs and throws.
+    Printed by the bake: a clash is drawn as one object through another."""
+    air = [(o["at"][0] - o["w"] / 2, o["at"][1] - o["w"] / 2, o.get("sill", 0 if k == "doors" else 90), o["at"][0] + o["w"] / 2,
+            o["at"][1] + o["w"] / 2, o.get("sill", 0 if k == "doors" else 90) + o["h"]) for k in ("doors", "windows") for o in cfg.get(k, [])]
+    bs, out = boxes(cfg), []
+    for i, (na, a, ka) in enumerate(bs):
+        for nb, b, kb in bs[i + 1:]:
+            lo, hi = [max(a[k], b[k]) for k in range(3)], [min(a[k + 3], b[k + 3]) for k in range(3)]
+            if any(h - l <= tol for l, h in zip(lo, hi)) or (ka is not None and ka == kb):
+                continue
+            if nb.startswith("wall ") and any(all(o[k] - tol <= lo[k] and hi[k] <= o[k + 3] + tol for k in (0, 1, 2)) for o in air):
+                continue
+            out.append((na, nb))
+    return out
 
 
 def kelvin(t):
@@ -77,6 +120,8 @@ def drive():
     out.mkdir(parents=True, exist_ok=True)
     models = yaml.safe_load(pathlib.Path(__file__).with_name("assets.yaml").read_text())["models"]
     cfg = yaml.safe_load(src.read_text())
+    for a, b in clashes(cfg):
+        print(f"warning: {a} and {b} go into each other", flush=True)
     cfg |= {"name": src.stem, "paint": models,
             "models": {f["model"]: fetch_model(f["model"]) for f in cfg.get("furniture", []) if f.get("model") in models}}
     (out / "scene.json").write_text(json.dumps(cfg))
@@ -189,13 +234,17 @@ def build():
         f.material_index = mat(m)
 
     def drape(lo, hi, e, s, z0, z1, horiz, m="curtain"):
-        """Pleated sheer: one strip from lo to hi (cm) along x (horiz) or y, hanging z0..z1, its back at e across, folds 3 cm deep
-        toward side s; four 3 cm steps per fold, so it unwraps as one light map island and shades smooth."""
-        n = max(4, round((hi - lo) / 12) * 4)
+        """Sheer: one strip from lo to hi (cm) along x (horiz) or y, hanging z0..z1, its back at e across, soft folds toward side s:
+        about 11 cm apart, each a little deeper or shallower (2 to 4.5 cm), a third deeper at the hem, where a sheer flares;
+        six steps per fold, so it unwraps as one light map island and shades smooth."""
+        k = max(1, round((hi - lo) / 11))
+        n = k * 6
+        deep = [2 + 2.5 * ((j * 7 + 3) % 5) / 4 for j in range(k)]  # a fixed irregular rhythm: no two neighbours alike
         cols = []
         for i in range(n + 1):
-            t, a = lo + (hi - lo) * i / n, e + s * 1.5 * (1 - math.cos(i * math.pi / 2))
-            cols.append([bm.verts.new(Vector((t, a, z) if horiz else (a, t, z)) / 100 + Vector((0, 0, ZO[0] / 100))) for z in (z0, z1)])
+            t, a = lo + (hi - lo) * i / n, deep[min(i // 6, k - 1)] * (1 - math.cos(i * math.pi / 3)) / 2
+            cols.append([bm.verts.new(Vector((t, e + s * a * f, z) if horiz else (e + s * a * f, t, z)) / 100 + Vector((0, 0, ZO[0] / 100)))
+                         for z, f in ((z0, 1.35), (z1, 1))])
         want = Vector((0, s, 0) if horiz else (s, 0, 0))
         for (b0, t0), (b1, t1) in zip(cols, cols[1:]):
             f = bm.faces.new((b0, b1, t1, t0))
@@ -264,11 +313,13 @@ def build():
                     along(hi, hi + 7, e0, e1, 0, top + 4, "frame", 0.2)
                     e0, e1 = face(s, 0, 1.7)
                     along(lo - 7, hi + 7, e0, e1, top, top + 7, "frame", 0.2)
-                # leaf ajar, hinged at lo, swinging toward +across
-                base, sg = (0, 1) if horiz else (math.pi / 2, -1)
-                M = Matrix.Translation(Vector((lo, p, 0) if horiz else (p, lo, 0)) / 100) @ \
-                    Matrix.Rotation(base + sg * math.radians(72), 4, "Z")
-                box(0, -2, 0, h["w"] - 0.5, 2, top - 0.5, "frame", 0.4, M)
+                # the leaf: hinged at the start (low) or end jamb, on the face of the side it opens to, `open` degrees (0: closed)
+                end, sw = h.get("hinge") == "end", h.get("swing", 1)
+                base, sg = (0, 1) if horiz else (math.pi / 2, -1)  # along the wall; + turns toward +across
+                hz = (hi - 2 if end else lo + 2, p + sw * (T / 2 - 2))
+                M = Matrix.Translation(Vector((*hz, 0) if horiz else (hz[1], hz[0], 0)) / 100) @ \
+                    Matrix.Rotation(base + (math.pi - sg * sw * math.radians(h.get("open", 72)) if end else sg * sw * math.radians(h.get("open", 72))), 4, "Z")
+                box(0, -2, 0, h["w"] - 4.5, 2, top - 0.5, "frame", 0.4, M)
             else:
                 e0, e1 = p - 2.5, p + 2.5  # window frame, mullions, sill board, curtains
                 along(lo, lo + 4, e0, e1, h["sill"], top, "frame", 0.15)
@@ -404,6 +455,22 @@ def build():
         drape(x0, x1, e, -1, 2, h - 3, True)
         box(x0 - 3, e - 0.5, h - 4, x1 + 3, e + 1.5, h - 2, "rail", 0.3)
 
+    def noren(x0, y0, x1, y1, h):  # split curtain on a rod: `panels` cloths (default 2) hanging h cm from the rod, slits between
+        n, c = F[0].get("panels", 2), (y0 + y1) / 2
+        box(x0 - 3, c - 1.2, h, x1 + 3, c + 1.2, h + 2.4, "wood", 0.5)   # rod
+        for i in range(n):
+            a = x0 + (x1 - x0) * i / n
+            box(a + 0.6, c - 0.2, 0, a + (x1 - x0) / n - 0.6, c + 0.2, h - 1, F[0].get("material", "curtain"), 0)
+
+    def closet(x0, y0, x1, y1, h):  # built-in wardrobe filling a recess: two white sliding doors on offset tracks, a head track. Part of the
+        box(x0, y0 + 4, 0, x1, y1, h, "plaster", 0)                    # walls: the dollhouse cuts it with them (plaster, frame)
+        mid = (x0 + x1) / 2
+        for d0, d1, e in ((x0 + 0.5, mid + 1, y0 + 2), (mid - 1, x1 - 0.5, y0)):  # the right door in front, 2 cm overlap
+            box(d0, e, 1, d1, e + 2, h - 4, "frame", 0.3)
+        box(x0, y0, h - 4, x1, y0 + 4, h, "frame", 0.2)
+        box(x0 + 4, y0 + 1.4, 90, x0 + 5, y0 + 2, 140, "metal", 0.1)    # recessed pulls at the outer edges
+        box(x1 - 5, y0 - 0.6, 90, x1 - 4, y0, 140, "metal", 0.1)
+
     def counter(x0, y0, x1, y1, h):
         box(x0 + 2, y0 + 2, 0, x1 - 2, y1 - 8, 8, "trim", 0.2)           # plinth
         box(x0, y0, 8, x1, y1, h - 4, "laminate", 0.5)
@@ -425,7 +492,7 @@ def build():
 
     kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed,
                  nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant, tv=tv, radiator=radiator, towel_radiator=towel_radiator,
-                 armchair=armchair, curtain=curtain)
+                 armchair=armchair, curtain=curtain, noren=noren, closet=closet)
     kinds["block"] = None  # a plain box of f["material"]
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"] or f["kind"] not in kinds:
@@ -541,19 +608,28 @@ def build():
         w = WATTS_800 * l.get("lumens", 800) / 800
         return w * 2 / (1 - math.cos(math.radians(l["beam"]) / 2)) if l.get("beam") else w
     for l in cfg["lamps"]:
-        d = bpy.data.lights.new("lamp_" + l["id"], "SPOT" if l.get("beam") else "POINT")
+        bar = l.get("fixture") == "bar"  # a light bar: a rectangle shining one way (its watts are the same for the same lumens)
+        d = bpy.data.lights.new("lamp_" + l["id"], "AREA" if bar else "SPOT" if l.get("beam") else "POINT")
         d.energy, d.shadow_soft_size = 0, 0.08
+        if bar:
+            d.shape, d.size, d.size_y = "RECTANGLE", l.get("length", 20) / 100, 0.02
         if l.get("beam"):  # a spot looks down; its watts are those of a point light, so the lumens are focused by 4 pi / solid angle
             d.spot_size, d.spot_blend = math.radians(l["beam"]), 0.4
         o = bpy.data.objects.new("lamp_" + l["id"], d)
         o.location = Vector(l["at"]) / 100
+        if bar:  # -Z (the light's front) along `facing`, Y up: its long side (X) level
+            o.rotation_euler = Vector((*l.get("facing", (0, -1)), 0)).to_track_quat("-Z", "Y").to_euler()
         o["id"], o["entity"] = l["id"], l.get("entity", "")
         sc.collection.objects.link(o)
         lights[l["id"]] = d
     sun = bpy.data.lights.new("sun", "SUN")
     sun.angle, sun.energy = 0.05, 0
     so = bpy.data.objects.new("sun", sun)
-    so.rotation_euler = (math.radians(55), 0, math.radians(20))  # in through the first window
+    # in through the first window, 35 degrees up, turned 20 degrees: the outside of its wall is the side with no room
+    w0 = (cfg.get("windows") or [{"at": (0, min(ys))}])[0]["at"]
+    side = min(((0, -1), (0, 1), (-1, 0), (1, 0)), key=lambda o: abs(w0[0] - (min(xs) if o[0] < 0 else max(xs))) if o[0]
+               else abs(w0[1] - (min(ys) if o[1] < 0 else max(ys))))
+    so.rotation_euler = (Matrix.Rotation(math.radians(20), 3, "Z") @ Vector((-side[0] * 0.819, -side[1] * 0.819, -0.574))).to_track_quat("-Z", "Y").to_euler()
     sc.collection.objects.link(so)
 
     # one light map UV for everything
@@ -666,9 +742,15 @@ def build():
         im.save(filepath=str(out / f"{name}.{LM_EXT}"), quality=LM_Q)
         return p * k
 
+    ks = SKY_EXPOSURE * cfg.get("exposure", 1) / k  # the sky maps: their own exposure, not capped by the lamps
+    day = raw["daylight"] @ LUM
+    dm = float(np.median(day[day > 1e-6])) * k * ks
+    lift = min(6, max(1, DAY_MEDIAN / dm))
+    ks *= lift
+    print(f"daylight median {dm:.4f} -> {dm * lift:.4f} (x{lift:.2f})", flush=True)
     maps = {}
     for name, a in raw.items():
-        maps[name] = {"gain": png(name, a, SIZE, SIZE), "texture": name}
+        maps[name] = {"gain": png(name, a, SIZE, SIZE) * (ks if name in ("base", "daylight") else 1), "texture": name}
     del raw
 
     # fixtures (emissive shades), glass: made after the bake so they do not block the lamps
@@ -694,7 +776,16 @@ def build():
         bg = bmesh.new()
         if l.get("fixture") == "globe":
             bmesh.ops.transform(bg, matrix=Matrix.Translation(Vector((x, y, z)) / 100),
-                                verts=bmesh.ops.create_uvsphere(bg, u_segments=32, v_segments=16, radius=0.13)["verts"])
+                                verts=bmesh.ops.create_uvsphere(bg, u_segments=32, v_segments=16, radius=l.get("size", 26) / 200)["verts"])
+        elif l.get("fixture") == "bar":  # a white bar along the wall, `length` cm, 3 x 3 cm
+            fx, fy = l.get("facing", (0, -1))
+            L = l.get("length", 20) / 200
+            bmesh.ops.create_cube(bg, size=1)
+            bmesh.ops.transform(bg, matrix=Matrix.Translation(Vector((x, y, z)) / 100) @ Matrix.Rotation(math.atan2(fy, fx) + math.pi / 2, 4, "Z")
+                                @ Matrix.Diagonal((2 * L, 0.03, 0.03, 1)), verts=bg.verts)
+        elif l.get("fixture") == "dome":  # a flush ceiling light: a flattened half globe, 30 cm across
+            bmesh.ops.transform(bg, matrix=Matrix.Translation(Vector((x, y, H)) / 100) @ Matrix.Diagonal((1, 1, 0.4, 1)),
+                                verts=bmesh.ops.create_uvsphere(bg, u_segments=32, v_segments=16, radius=0.15)["verts"])
         elif l.get("fixture") == "spot":
             bmesh.ops.transform(bg, matrix=Matrix.Translation(Vector((x, y, H - 1)) / 100),
                                 verts=bmesh.ops.create_cone(bg, cap_ends=True, segments=32, radius1=0.08, radius2=0.08, depth=0.02)["verts"])
@@ -746,11 +837,11 @@ def build():
                               export_vertex_color="NONE", export_cameras=False)
     # what pack() embeds next to the glb: the images are named, pack() swaps the names for texture indices
     (out / "extras.json").write_text(json.dumps({"madori": {
-        "base": dict(maps["base"], level=1, sky=[c * k * BASE_SKY for c in SKY]),
-        "daylight": dict(maps["daylight"], level=DAY, sky=[c * k for c in SKY]),
+        "base": dict(maps["base"], level=1, sky=[c * k * ks * BASE_SKY for c in SKY]),
+        "daylight": dict(maps["daylight"], level=DAY, sky=[c * k * ks for c in SKY]),
         "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1)) for l in cfg["lamps"]},
         "env": {"texture": "env", "gain": gain},
-        "patterns": {n: PATTERN[n] for n in slots if n in PATTERN},
+        "patterns": {n: PATTERN[n] for n in slots if n in PATTERN}, "cut": style.get("cut", []),
         "camera": cfg["camera"], "views": cfg.get("views", {}),
         "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"]} for r in cfg["rooms"]]}}))
 
