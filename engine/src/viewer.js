@@ -10,18 +10,19 @@ import {N8AOPostPass} from 'n8ao';
 import {sunPosition} from '../../exterior/sun.js';
 import {smoothstep, dollhouse, isCut, cutHeight, mood, governor, stepDown} from './util.js';
 
-const GRADE = new THREE.Color(1.04, 1, 0.93); // warm-neutral grade, applied to every light
+const GRADE = new THREE.Color(1, 1, 0.97); // near-neutral grade, applied to every light
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
+const LAMP_TINT = 0.55; // share of a lamp's colour kept (the rest is white): 2700 K reads warm without turning the matte palette orange
 // yaml (x, y, z) cm <-> three (x, z, -y) m
 const toThree = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
 const fromThree = p => [p.x * 100, -p.z * 100, p.y * 100];
 const UP = new THREE.Vector3(0, 1, 0);
-const CONTRAST = 0.12, SATURATION = 0.08; // the grade: AgX alone is flat; both paths (post chain, plain renderer) apply the same
+const CONTRAST = 0.12, SATURATION = 0; // the grade: AgX alone is flat; both paths (post chain, plain renderer) apply the same
 // plain-renderer path: contrast and saturation right after three's tone mapping (render targets are not tone mapped, so the post path is untouched)
 THREE.ShaderChunk.tonemapping_fragment = `#if defined( TONE_MAPPING )
   gl_FragColor.rgb = max(toneMapping( gl_FragColor.rgb ), 0.);
-  gl_FragColor.rgb = max((gl_FragColor.rgb - .5) * ${1 + CONTRAST} + .5, 0.);
-  gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722))), gl_FragColor.rgb, ${1 + SATURATION});
+  gl_FragColor.rgb = max((gl_FragColor.rgb - .5) * ${(1 + CONTRAST).toFixed(3)} + .5, 0.);
+  gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722))), gl_FragColor.rgb, ${(1 + SATURATION).toFixed(3)});
 #endif`;
 // interior materials are lit by the baked maps only: the sun and the sky fill belong to the exterior
 const noExteriorLights = s => {
@@ -30,20 +31,25 @@ const noExteriorLights = s => {
 };
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 // sky gradients (sRGB: horizon, zenith) and the section cap (linear) of the three moods; dusk is style A, night style C
-const SKY = {dusk: ['#c9a38e', '#1e2740'], day: ['#f4f2ee', '#bfd3e8'], night: ['#0e1220', '#020306']};
-const CAP = {dusk: [0.55, 0.52, 0.5], day: [0.78, 0.75, 0.71], night: [0.05, 0.05, 0.055]};
+const SKY = {dusk: ['#bfaaa2', '#262c44'], day: ['#f4f2ee', '#bfd3e8'], night: ['#121624', '#020306']};
+const CAP = {dusk: [0.035, 0.035, 0.04], day: [0.07, 0.07, 0.075], night: [0.012, 0.012, 0.015]}; // dark poche, as an architect's section
 const NOON = 4; // the baked daylight level is a dusk; full sun is this many times brighter
-const CUT = new Set(['plaster', 'frame', 'curtain', 'rail', 'glass']); // what the dollhouse cuts: walls and their openings, never furniture
+// what the dollhouse cuts: walls (inside faces 'plaster', outside faces 'shell') and their openings, never furniture
+const CUT = new Set(['plaster', 'shell', 'frame', 'curtain', 'rail', 'glass']);
+const worldPos = s => {s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.)).xyz;');};
 // the section, as isCut in util.js: vW is the world position; back faces seen through the cut are painted as a flat cap, and so are the wall
-// tops under the ceiling (baked dark: the ceiling covers them)
+// tops under the ceiling (baked dark: the ceiling covers them). The cut edge is antialiased: cutA is the pixel's coverage, turned into MSAA
+// samples by alpha to coverage (the material's alphaToCoverage), so the edge is as smooth as a geometric one.
 const cutShader = (u, cap) => s => {
   Object.assign(s.uniforms, u);
-  s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  worldPos(s);
   s.fragmentShader = 'varying vec3 vW;uniform vec4 uCutBox;uniform vec2 uCutDir;uniform float uCutY;uniform float uTop;uniform vec3 uCap;\n' + s.fragmentShader
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   vec2 q = vW.xz + uCutDir * .6;
-  if (vW.y > uCutY && all(greaterThan(q, uCutBox.xy)) && all(lessThan(q, uCutBox.zw))) discard;`)
-    .replace('#include <opaque_fragment>', cap ? '#include <opaque_fragment>\nif (!gl_FrontFacing || vW.y > uTop) gl_FragColor.rgb = uCap;' : '#include <opaque_fragment>');
+  float cutD = min(min(vW.y - uCutY, min(q.x - uCutBox.x, q.y - uCutBox.y)), min(uCutBox.z - q.x, uCutBox.w - q.y)); // > 0: cut away
+  float cutA = clamp(.5 - cutD / max(fwidth(cutD), 1e-5), 0., 1.);
+  if (cutA == 0.) discard;`)
+    .replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.a *= cutA;' + (cap ? '\nif (!gl_FrontFacing || vW.y > uTop) gl_FragColor.rgb = uCap;' : ''));
 };
 
 /**
@@ -168,7 +174,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   gx.fillStyle = gr; gx.fillRect(0, 0, 64, 64);
   const glow = new THREE.CanvasTexture(gc), halo = new THREE.Group();
   const env = pmrem.fromEquirectangular(Object.assign(await tex(m.env.texture), {mapping: THREE.EquirectangularReflectionMapping})).texture;
-  const fixtures = {}, halos = {}, lamps = [], solids = []; // solids: what hides a hotspot
+  const fixtures = {}, halos = {}, lamps = [], solids = [], walls = new THREE.Box3(); // solids: what hides a hotspot; walls: the flat's box
   gltf.scene.updateMatrixWorld();
   gltf.scene.traverse(o => {
     if (o.isLight) { // the lamp nodes stay (bindable) but the baked maps do the lighting
@@ -190,15 +196,25 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     const s = o.material;
     s.envMap = env; s.envMapIntensity = m.env.gain * EXPO; s.fog = false; // the fog is for the exterior
     if (s.name === 'glass') {s.depthWrite = false; s.onBeforeCompile = st => {noExteriorLights(st); glassPatch(st);}; s.customProgramCacheKey = () => 'madori-glass'; return;}
+    // the outside of the walls ('shell') and furniture faces pressed against a wall ('cap', seen only through the cut) are outside the bake:
+    // lit like the exterior clay, by the sky fill and the sun
+    if (s.name === 'cap') {s.envMap = null; return;}
     solids.push(o);
-    s.lightMap = uni.tB.value; s.lightMap.channel = 0;
+    if (s.name === 'plaster' || s.name === 'shell') walls.expandByObject(o);
     const cut = CUT.has(s.name);
-    if (cut) s.side = THREE.DoubleSide;
+    if (cut) Object.assign(s, {side: THREE.DoubleSide, alphaToCoverage: true});
+    if (s.name === 'shell') {
+      s.envMap = null;
+      s.onBeforeCompile = cutPatch;
+      s.customProgramCacheKey = () => 'madori-shell';
+      return;
+    }
+    s.lightMap = uni.tB.value; s.lightMap.channel = 0;
     s.onBeforeCompile = cut ? st => {patch(st); cutPatch(st);} : patch;
     s.customProgramCacheKey = () => cut ? 'madori-cut' : 'madori';
   });
   scene.add(halo);
-  flat = new THREE.Box3().setFromObject(gltf.scene);
+  flat = walls.isEmpty() ? new THREE.Box3().setFromObject(gltf.scene) : walls; // the walls: a prop may stick out (the cut and the plinth follow the walls)
   cutU.uTop.value = flat.max.y - 0.005;
   cutU.uCutBox.value.set(flat.min.x + 0.2, flat.min.z + 0.2, flat.max.x - 0.2, flat.max.z - 0.2);
   scene.add(gltf.scene);
@@ -225,40 +241,59 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     uni.uAlbedo.value = 1 - 0.45 * md.night;
     for (const w of rows) {
       const on = (w.on ? w.level : 0) * (sunOn && w.id === 'daylight' ? dayMul * NOON : 1) * (w.id === 'ambient' ? 1 - 0.7 * md.night : 1);
-      uni['c' + w.k].value.set(w.rgb.r * GRADE.r, w.rgb.g * GRADE.g, w.rgb.b * GRADE.b).multiplyScalar(on * w.gain * EXPO * Math.PI); // irradiance = pi * baked radiance
-      if (fixtures[w.id]) fixtures[w.id].color.copy(w.rgb).multiplyScalar(on ? 8 + 8 * on : 0.03); // HDR: the bulb reads white-hot
-      if (halos[w.id]) halos[w.id].material.color.copy(w.rgb).multiplyScalar(on * (0.6 + 1.4 * md.night));
+      const c = new THREE.Color(1, 1, 1).lerp(w.rgb, LAMP_TINT);
+      uni['c' + w.k].value.set(c.r * GRADE.r, c.g * GRADE.g, c.b * GRADE.b).multiplyScalar(on * w.gain * EXPO * Math.PI); // irradiance = pi * baked radiance
+      if (fixtures[w.id]) fixtures[w.id].color.copy(c).multiplyScalar(on ? 8 + 8 * on : 0.03); // HDR: the bulb reads white-hot
+      if (halos[w.id]) halos[w.id].material.color.copy(c).multiplyScalar(on * (0.6 + 1.4 * md.night));
     }
     draw();
   };
   // exterior: a glb in metres (+X east, +Y up, north = -Z, origin at its lat/lon). Placed so its origin sits at `offset` in the flat, `floor` m below the
-  // flat's floor, turned by `rotation`. Lit by one directional light (one shadow map, drawn when the sun moves) and a sky fill; the interior ignores both.
+  // flat's floor, turned by `rotation`. Lit by one directional light (one shadow map, drawn when the sun moves) and a sky fill; the interior ignores both
+  // (the outside of the walls, 'shell', and the plinth take them).
   const rot = THREE.MathUtils.degToRad(exterior?.rotation ?? 0);
   const origin = exterior ? toThree([...(exterior.offset ?? [0, 0]), -(exterior.floor ?? 0) * 100]) : null;
   const sun = {elevation: 45, azimuth: 180};
   let clock = exterior?.time ? new Date(exterior.time) : null;
   const sunLight = new THREE.DirectionalLight(), sky = new THREE.HemisphereLight();
+  const fill = (day, night) => { // the sky fill, also without a sun (then a dusk): the clay stays a soft light volume, dimmer at night
+    sky.intensity = (1.3 + 0.5 * day) * (1 - 0.8 * night) * EXPO * Math.PI; // three divides by pi in the diffuse term
+    sky.color.setRGB(0.62 + 0.3 * day, 0.66 + 0.3 * day, 0.8 + 0.2 * day);
+    sky.groundColor.setRGB(0.6, 0.57, 0.55).multiplyScalar(0.6 + 0.4 * day);
+  };
+  fill(smoothstep(-4, 18, 0), 0);
+  scene.add(sky);
   if (exterior) {
     Object.assign(sunLight.shadow, {mapSize: new THREE.Vector2(2048, 2048), bias: -0.0004, normalBias: 0.4, autoUpdate: false});
     Object.assign(sunLight.shadow.camera, {left: -170, right: 170, top: 170, bottom: -170, near: 1, far: 600});
     sunLight.castShadow = true;
     r.shadowMap.enabled = true;
-    scene.add(sunLight, sunLight.target, sky);
+    scene.add(sunLight, sunLight.target);
     sunLight.target.position.copy(origin);
   }
+  // the building under the flat until the exterior glb (its real building) replaces it: the flat's footprint down to the street (`floor` m),
+  // or a 40 cm slab without one, fading into the horizon colour towards the bottom
+  const below = exterior?.floor > 0 ? exterior.floor : 0.4;
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(flat.max.x - flat.min.x, below, flat.max.z - flat.min.z),
+    new THREE.MeshStandardMaterial({color: '#e9e5df', roughness: 1}));
+  plinth.position.set((flat.min.x + flat.max.x) / 2, flat.min.y - below / 2 - 0.002, (flat.min.z + flat.max.z) / 2);
+  plinth.material.onBeforeCompile = s => {
+    worldPos(s);
+    s.fragmentShader = 'varying vec3 vW;\n' + s.fragmentShader.replace('#include <fog_fragment>',
+      `#include <fog_fragment>\ngl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(${(flat.min.y - below).toFixed(3)}, ${(flat.min.y - Math.min(below, 3) * 0.3).toFixed(3)}, vW.y));`);
+  };
+  scene.add(plinth);
   const updateSun = () => {
     if (!sunOn) return;
     const p = sunPosition(clock ?? new Date(), exterior.lat, exterior.lon), el = p.elevation, day = smoothstep(-4, 18, el), warm = smoothstep(2, 30, el);
     Object.assign(sun, {elevation: el, azimuth: p.azimuth});
     dayMul = day; md = mood(el);
+    fill(day, md.night);
     if (origin) {
       sunLight.position.copy(origin).addScaledVector(new THREE.Vector3(...p.dir).applyAxisAngle(UP, rot), 250);
       sunLight.intensity = 6 * EXPO * smoothstep(0, 12, el);
       sunLight.color.setRGB(1, 0.6 + 0.36 * warm, 0.35 + 0.57 * warm);
       sunLight.shadow.needsUpdate = true;
-      sky.intensity = (0.06 + 1.1 * day) * EXPO * Math.PI; // three divides by pi in the diffuse term
-      sky.color.setRGB(0.25 + 0.5 * day, 0.32 + 0.53 * day, 0.6 + 0.4 * day);
-      sky.groundColor.setRGB(0.55, 0.5, 0.45).multiplyScalar(0.25 + 0.75 * day);
     }
     apply();
   };
@@ -267,17 +302,26 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     if (!exterior?.glb) return false;
     try {
       const g = await new GLTFLoader().loadAsync(exterior.glb);
-      // the flat sits inside the building the exterior extruded: cut that building out where the flat is (its bounding box, 4 cm wider)
-      const box = new THREE.Box3().setFromObject(gltf.scene), hole = {uHoleLo: {value: box.min.clone().addScalar(-0.04)}, uHoleHi: {value: box.max.clone().addScalar(0.04)}};
+      // the flat sits on its building as on a plinth: everything above its floor within CLEAR m of it is cut away (its own building, and
+      // neighbours that would hide it); the section is closed by painting the back faces seen through the cut as a roof (normal up)
+      const CLEAR = 25, hole = {uHoleLo: {value: new THREE.Vector3(flat.min.x - CLEAR, flat.min.y - 0.04, flat.min.z - CLEAR)}, uHoleHi: {value: new THREE.Vector3(flat.max.x + CLEAR, 1e4, flat.max.z + CLEAR)}};
       const carve = s => {
         Object.assign(s.uniforms, hole);
-        s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.)).xyz;');
+        worldPos(s);
         s.fragmentShader = 'varying vec3 vW;uniform vec3 uHoleLo;uniform vec3 uHoleHi;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>',
-          '#include <clipping_planes_fragment>\nif (all(greaterThan(vW, uHoleLo)) && all(lessThan(vW, uHoleHi))) discard;');
+          '#include <clipping_planes_fragment>\nif (all(greaterThan(vW, uHoleLo)) && all(lessThan(vW, uHoleHi))) discard;')
+          .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (!gl_FrontFacing) normal = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);')
+          .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('&& receiveShadow )', '&& receiveShadow && gl_FrontFacing )')); // no shadow acne on the fake roof
       };
       // metalness 0: a glb mesh without a material is metallic by the glTF default, black without an env map
-      g.scene.traverse(o => {if (o.isMesh) {o.castShadow = o.receiveShadow = true; o.material.metalness = 0; o.material.onBeforeCompile = carve; o.material.map && (o.material.map.anisotropy = 4);}});
+      g.scene.traverse(o => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = true;
+        Object.assign(o.material, {metalness: 0, onBeforeCompile: carve, side: o.material.name === 'clay' ? THREE.DoubleSide : THREE.FrontSide});
+        if (o.material.name === 'clay') o.customDepthMaterial = Object.assign(new THREE.MeshDepthMaterial({depthPacking: THREE.RGBADepthPacking}), {onBeforeCompile: carve}); // no shadow from what is cut
+      });
       g.scene.position.copy(origin); g.scene.rotation.y = rot;
+      scene.remove(plinth);
       scene.add(g.scene);
       extLoaded = true;
       updateSun();
@@ -408,7 +452,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
       endFlight(); clearInterval(sunTimer);
       removeEventListener('resize', resize);
       canvas.removeEventListener('webglcontextlost', lost);
-      ctl.dispose(); composer.dispose(); pmrem.dispose(); glow.dispose(); skyTex.dispose(); r.dispose();
+      ctl.dispose(); composer.dispose(); pmrem.dispose(); glow.dispose(); skyTex.dispose(); plinth.geometry.dispose(); plinth.material.dispose(); r.dispose();
       listeners.clear(); qlisteners.clear();
     },
   };

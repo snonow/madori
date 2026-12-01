@@ -102,22 +102,27 @@ colour; anything left out keeps its default (in `bake/madori_bake.py`).
 
 ```yaml
 style:
-  palette: {plaster: "#f1ece5", parquet: "#cdb494", sofa: "#8da2b8"}
+  palette: {plaster: "#eeece8", parquet: "#d9c7aa", sofa: "#8e9cab"}
 ```
 
 | Material | Default | Used for |
 |---|---|---|
-| `plaster`, `ceiling` | `#f1ece5` | walls, ceiling |
-| `trim` | `#f6f4f0` | skirting, plinths, ceiling roses |
-| `frame`, `curtain`, `rail` | `#f6f4f0`, `#e6e0d7`, `#a4a4a8` | door and window frames, doors, curtains and their rails (cut with the walls) |
-| `parquet`, `tile` | `#cdb494`, `#e8ebec` | floors, worktops |
-| `wood`, `laminate` | `#b58a60`, `#c9a47c` | furniture |
-| `sofa`, `bed`, `rug` | `#8da2b8`, `#eee9e2`, `#d9cfc1` | fabrics |
-| `ceramic`, `leaf`, `ink`, `clay` | `#f4f1ec`, `#9fb09a`, `#6c6b6d`, `#c08a6a` | pots, plants, dark and terracotta accents |
-| `metal`, `brass` | `#a4a4a8`, `#c9a46a` | handles, lamp stands (metallic) |
+| `plaster`, `ceiling` | `#eeece8` | walls, ceiling |
+| `trim` | `#f5f4f1` | skirting, plinths, ceiling roses |
+| `frame`, `curtain`, `rail` | `#f5f4f1`, `#e8e6e1`, `#a4a4a8` | door and window frames, doors, curtains and their rails (cut with the walls) |
+| `parquet`, `tile` | `#d9c7aa`, `#e6e8e8` | floors (light oak), worktops |
+| `wood`, `laminate` | `#d4c2a6`, `#e4dccf` | furniture (light oak) |
+| `sofa`, `bed`, `rug` | `#8e9cab`, `#eeedea`, `#dcd8d0` | fabrics |
+| `ceramic`, `leaf`, `ink`, `clay` | `#f2f0ec`, `#98a998`, `#5f6266`, `#b99a86` | pots, plants, dark and terracotta accents |
+| `metal`, `brass` | `#a4a4a8`, `#c2a878` | handles, lamp stands (metallic) |
 
 Any other name (in `floor`, a block's `material`, a model's `paint`) is a material of its own with the `plaster` colour unless
-the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read.
+the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read; `finish` sets
+the colour only, the material keeps the surface name (the viewer cuts `plaster`, `frame`, `curtain` and `rail` by name).
+
+The bake adds two materials of its own, for what the dollhouse cut exposes: `shell`, the outside faces of the walls and window
+frames (no room in front of them; the viewer lights them like the exterior clay, by the sky, since they are outside the light
+maps; colour of `plaster` unless the palette names `shell`), and `cap`, furniture faces pressed against a wall (lit the same way).
 
 ## What the bake does not model
 

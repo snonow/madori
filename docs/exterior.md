@@ -31,6 +31,11 @@ as a derived database and keep it under ODbL. This is a summary, not legal advic
 `MeshStandardMaterial` colours with no texture and roughness 1, so the engine can swap or tint them by name, for example to
 fade towards the fog colour with distance or to turn `tree` into a darker green in summer. The ground is flat at y = 0.
 
+The viewer places the flat at its `floor` (metres above the street) inside the building the exterior extruded, and cuts every
+building down to the flat's floor within 25 m of it: the flat sits on its own building as on a plinth, and no neighbour hides it.
+The section is closed by painting the back faces seen through the cut as a roof. Without an exterior glb (or before it has
+loaded) the viewer draws a plain plinth under the flat's footprint, `floor` metres deep, fading into the horizon colour.
+
 ## Good behaviour
 
 The scripts send the user agent `madori-exterior/0.1`, wait one second between requests and cache every answer

@@ -131,20 +131,20 @@ def build():
 
     # style A: flat matte colours (sRGB hex, roughness, metallic). frame/curtain/rail are the parts of walls and openings the viewer
     # cuts down in the dollhouse view; yaml style.palette recolours, presets add [hex, roughness, metallic?] of your own.
-    PLAIN = {"plaster": ("#f1ece5", 0.85), "ceiling": ("#f1ece5", 0.9), "trim": ("#f6f4f0", 0.6), "frame": ("#f6f4f0", 0.6),
-             "parquet": ("#cdb494", 0.7), "tile": ("#e8ebec", 0.5), "wood": ("#b58a60", 0.7), "laminate": ("#c9a47c", 0.7),
-             "sofa": ("#8da2b8", 0.9), "bed": ("#eee9e2", 0.9), "rug": ("#d9cfc1", 0.95), "curtain": ("#e6e0d7", 0.9),
-             "ceramic": ("#f4f1ec", 0.4), "leaf": ("#9fb09a", 0.8), "ink": ("#6c6b6d", 0.8), "clay": ("#c08a6a", 0.8),
-             "metal": ("#a4a4a8", 0.4, 0.7), "rail": ("#a4a4a8", 0.4, 0.7), "brass": ("#c9a46a", 0.4, 1)}
+    PLAIN = {"plaster": ("#eeece8", 0.85), "ceiling": ("#eeece8", 0.9), "trim": ("#f5f4f1", 0.6), "frame": ("#f5f4f1", 0.6),
+             "parquet": ("#d9c7aa", 0.7), "tile": ("#e6e8e8", 0.5), "wood": ("#d4c2a6", 0.7), "laminate": ("#e4dccf", 0.7),
+             "sofa": ("#8e9cab", 0.9), "bed": ("#eeedea", 0.9), "rug": ("#dcd8d0", 0.95), "curtain": ("#e8e6e1", 0.9),
+             "ceramic": ("#f2f0ec", 0.4), "leaf": ("#98a998", 0.8), "ink": ("#5f6266", 0.8), "clay": ("#b99a86", 0.8),
+             "metal": ("#a4a4a8", 0.4, 0.7), "rail": ("#a4a4a8", 0.4, 0.7), "brass": ("#c2a878", 0.4, 1)}
     for k, v in cfg.get("presets", {}).items():
         PLAIN[k] = tuple(v)
     for k, v in cfg.get("style", {}).get("palette", {}).items():
         PLAIN[k] = (v,) + PLAIN.get(k, ("", 0.85))[1:]
-    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name
+    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name, for its colour:
+    # the material keeps the logical name, which the viewer reads (walls, frames and curtains are cut by name)
     slots = []
 
     def mat(name):
-        name = FIN.get(name, name)
         if name not in slots:
             slots.append(name)
         return slots.index(name)
@@ -185,7 +185,7 @@ def build():
 
     holes = [dict(o, sill=o.get("sill", 0), door=True) for o in cfg.get("doors", [])] + \
             [dict(o, sill=o.get("sill", 90), door=False) for o in cfg.get("windows", [])]
-    glass = []
+    glass, air = [], []  # air: the openings (cm boxes x0, y0, z0, x1, y1, z1)
     for ax, ay, bx, by, *tw in cfg["walls"]:  # optional 5th item: this wall's thickness (cm)
         T = tw[0] if tw else T0
         horiz = ay == by
@@ -220,6 +220,7 @@ def build():
         spans, l0 = [], a0 - T / 2  # skirting runs under windows, stops at doors
         for c, h in on:
             lo, hi = c - h["w"] / 2, c + h["w"] / 2
+            air.append((lo, p - T / 2, h["sill"], hi, p + T / 2, h["sill"] + h["h"]) if horiz else (p - T / 2, lo, h["sill"], p + T / 2, hi, h["sill"] + h["h"]))
             seg(cur, lo, prev | lv(h))
             piece(lo, hi, 0, h["sill"])
             piece(lo, hi, h["sill"] + h["h"], H)
@@ -331,8 +332,9 @@ def build():
         mid = (x0 + x1) / 2
         for d0, d1 in ((x0 + 1, mid - 0.3), (mid + 0.3, x1 - 1)):
             box(d0, y0 - 1.5, 10, d1, y0, h - 3, "wood", 0.5)           # doors
+        z1 = min(140, h - 10)  # handles at 100-140 cm, lower on a short cabinet
         for hx in (mid - 6, mid + 6):
-            box(hx - 0.5, y0 - 4, 100, hx + 0.5, y0 - 1.5, 140, "metal", 0.2)
+            box(hx - 0.5, y0 - 4, max(6, min(100, z1 - 40)), hx + 0.5, y0 - 1.5, z1, "metal", 0.2)
         box(x0 + 2, y0 + 2, 0, x1 - 2, y1 - 2, 6, "trim", 0.2)
 
     def counter(x0, y0, x1, y1, h):
@@ -376,10 +378,21 @@ def build():
     for f in bm.faces:
         twins.setdefault(frozenset(f.verts), []).append(f)
     bmesh.ops.delete(bm, geom=[f for fs in twins.values() if len(fs) > 1 for f in fs], context="FACES_ONLY")
+    # the weld also merges two touching faces into one (wall pieces stacked at the openings' levels): any plaster face left inside a wall,
+    # not in an opening, is internal; the dollhouse cut would show it (its light map is black)
+    walls = [(min(w[0], w[2]) - t / 2, min(w[1], w[3]) - t / 2, max(w[0], w[2]) + t / 2, max(w[1], w[3]) + t / 2)
+             for w in cfg["walls"] for t in [w[4] if len(w) > 4 else T0]]
+
+    def inside(p, boxes):
+        return any(a < p.x < c and b < p.y < d for a, b, c, d in boxes)
+    pl = mat("plaster")
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces for c in [f.calc_center_median() * 100] if f.material_index == pl and 0.5 < c.z < H - 0.5
+                               and inside(c, walls) and not any(a <= c.x <= d and b <= c.y <= e and z0 <= c.z <= z1 for a, b, z0, d, e, z1 in air)],
+                     context="FACES_ONLY")
     bm.normal_update()
     # bevel the wall's outer corners and opening reveals: convex edges between two plaster faces, not on the floor or ceiling.
     # Done on the welded mesh, so neighbouring pieces keep sharing vertices (no cracks); the lightmap UVs come after.
-    pl, hz = mat("plaster"), H / 100
+    hz = H / 100
     es = [e for e in bm.edges if len(e.link_faces) == 2 and all(f.material_index == pl for f in e.link_faces) and e.is_convex
           and e.calc_face_angle(0) > 1.0 and not all(abs(v.co.z) < 1e-4 or abs(v.co.z - hz) < 1e-4 for v in e.verts)]
     for f in bmesh.ops.bevel(bm, geom=es, offset=0.005, segments=2, profile=0.5, affect="EDGES")["faces"]:
@@ -431,6 +444,21 @@ def build():
             model(cfg["models"][f["model"]], f["model"], x - w / 2, y - d / 2, x + w / 2, y + d / 2, f.get("z", 0), h, f.get("rot", 0), f.get("tris", 8000),
                   f.get("material"))
 
+    # what the dollhouse cut exposes, sorted by points in front of each upright face (cm): a wall or window frame face with no room and
+    # no wall 30 cm in front is the outside of the shell ("shell": outside the bake, the viewer lights it like the exterior clay); a
+    # furniture face with a wall 2 cm in front is pressed against it ("cap": its light map is black, the viewer paints it as the section)
+    rooms = [(x, y, x + w, y + d) for x, y, w, d in (r["rect"] for r in cfg["rooms"])]
+    wall_mats = {"plaster", "frame", "curtain", "rail", "trim"}
+    for f in bm.faces:
+        if abs(f.normal.z) > 0.5:
+            continue
+        c, name = f.calc_center_median(), slots[f.material_index]
+        far, near = (c + f.normal * 0.3) * 100, (c + f.normal * 0.02) * 100
+        if name in ("plaster", "frame") and not inside(far, rooms) and not inside(far, walls):
+            f.material_index = mat("shell")
+        elif name not in wall_mats and inside(near, walls):
+            f.material_index = mat("cap")
+
     me = bpy.data.meshes.new("home")
     bm.to_mesh(me)
     bm.free()
@@ -478,7 +506,7 @@ def build():
         m.use_nodes, m.use_backface_culling = True, True
         nt = m.node_tree
         bsdf = nt.nodes["Principled BSDF"]
-        c, r, *mt = PLAIN.get(name, PLAIN["plaster"])
+        c, r, *mt = PLAIN.get(FIN.get(name, name)) or PLAIN.get(FIN.get("plaster", "plaster"), PLAIN["plaster"])  # shell, cap: the walls' colour
         bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
         bsdf.inputs["Metallic"].default_value = mt[0] if mt else 0
         tgt = nt.nodes.new("ShaderNodeTexImage")

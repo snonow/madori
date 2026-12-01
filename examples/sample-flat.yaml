@@ -60,4 +60,4 @@ lamps:
   - {id: bedside,        at: [580, 515, 92],  kelvin: 2400, level: 0.9,  fixture: shade, entity: light.example_bedside}
 camera: {at: [30, 25, 140], look: [230, 200, 65]}
 style:
-  palette: {sofa: "#8da2b8"}  # every material has a default (bake/madori_bake.py); this line shows the syntax
+  palette: {sofa: "#8e9cab"}  # every material has a default (bake/madori_bake.py); this line shows the syntax
