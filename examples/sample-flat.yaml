@@ -6,12 +6,13 @@
 #   doors[]/windows[] at [x, y] on a wall centre line, w width, h height, sill (windows only)
 #   furniture[]       id, kind, at [x, y] footprint centre, size [w, d, h]; z (cm, on a surface), rot (deg about z), optional
 #                     model: <Poly Haven id from assets.yaml> (fitted to the unrotated box, front toward -y; tris: triangle cap).
-#                     Parametric kinds: sofa table bed nightstand wardrobe counter plant rug throw books floorlamp tablelamp pendant
+#                     Parametric kinds: sofa armchair table bed nightstand wardrobe counter plant rug throw books floorlamp tablelamp
+#                     pendant tv (wall: true hangs it) radiator towel_radiator curtain
 #   lamps[]           id, at [x, y, z], kelvin, level (default 1: how bright it is when the page opens), fixture (globe | spot | shade | none),
 #                     entity is a placeholder binding
 #   camera            at / look [x, y, z] for the first view and the reference render
 #   views             optional name: {position, target} extra camera views (the viewer makes an overview and one view per room)
-#   style.palette     optional material name -> "#hex": recolours the flat matte look
+#   style.palette     optional material name -> "#hex": recolours the realistic matte look; style.pattern: its procedural detail
 height: 250
 wall: 10
 rooms:
@@ -40,7 +41,8 @@ furniture:
   - {id: table,      kind: table,      at: [150, 130], size: [100, 55, 38], model: modern_coffee_table_01}
   - {id: books,      kind: books,      at: [125, 130], size: [28, 20, 6], z: 38}
   - {id: vase,       kind: vase,       at: [172, 128], size: [14, 14, 30], z: 38, model: ceramic_vase_01}
-  - {id: armchair,   kind: sofa,       at: [320, 135], size: [72, 76, 82], model: modern_arm_chair_01, rot: -75}
+  - {id: armchair,   kind: armchair,   at: [320, 135], size: [72, 76, 82], rot: -75}
+  - {id: radiator,   kind: radiator,   at: [200, 11],  size: [100, 10, 55], z: 12, rot: 180}
   - {id: basket,     kind: basket,     at: [26, 262],  size: [38, 38, 42], model: wicker_basket_02}
   - {id: floorlamp,  kind: floorlamp,  at: [275, 270], size: [4, 4, 150]}
   - {id: plant,      kind: plant,      at: [365, 35],  size: [50, 50, 110]}
@@ -53,6 +55,8 @@ furniture:
   - {id: nightstand, kind: nightstand, at: [580, 515], size: [42, 40, 52], model: side_table_01}
   - {id: bedside_lamp, kind: tablelamp, at: [580, 515], size: [14, 14, 28], z: 52}
   - {id: wardrobe,   kind: wardrobe,   at: [65, 520],  size: [120, 50, 210]}
+  - {id: tv,         kind: tv,         at: [470, 307], size: [90, 4, 52], z: 105, rot: 180, wall: true}
+  - {id: radiator_2, kind: radiator,   at: [325, 539], size: [100, 10, 55], z: 12}
 lamps:
   - {id: living_ceiling, at: [150, 150, 205], kelvin: 2700, level: 0.85, fixture: globe, entity: light.example_living_ceiling}
   - {id: living_floor,   at: [275, 270, 160], kelvin: 2400, level: 1.0,  fixture: shade, entity: light.example_living_floor}
@@ -60,4 +64,4 @@ lamps:
   - {id: bedside,        at: [580, 515, 92],  kelvin: 2400, level: 0.9,  fixture: shade, entity: light.example_bedside}
 camera: {at: [30, 25, 140], look: [230, 200, 65]}
 style:
-  palette: {sofa: "#8e9cab"}  # every material has a default (bake/madori_bake.py); this line shows the syntax
+  palette: {sofa: "#7d8d99"}  # every material has a default (bake/madori_bake.py); this line shows the syntax

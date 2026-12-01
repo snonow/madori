@@ -15,8 +15,9 @@ Turn a lamp on and the room lights up. No GPU server, no streaming.
   colour temperature are exact, not faked.
 - Tap a lamp to switch it, dim it, change its colour temperature or hue. Tap a room to zoom to it; scenes are buttons.
 - Style A: a clean matte "clay" dollhouse seen from above, near walls cut down to 1 m, a sky that follows the sun and a dark
-  night style after sunset where the lamps carry the scene. Colours come from a palette you can change in the YAML.
-- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically. The sample is a 1.4 MB glb.
+  night style after sunset where the lamps carry the scene. Real material colours (set in the YAML)
+  with a cheap procedural wood, tile and fabric detail, under a soft grade.
+- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically. The sample is a 1.3 MB glb.
 - The card reuses the Home Assistant connection it is given. It never asks for, receives or stores a token.
 - Optional 3D surroundings from open data ([exterior](docs/exterior.md)).
 

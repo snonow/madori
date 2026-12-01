@@ -21,7 +21,7 @@ usable `model` is skipped without a message. Check the bake log and the referenc
 | `camera` | yes | First view and the reference render. |
 | `doors`, `windows`, `furniture` | no | Default to empty. |
 | `views` | no | Extra named camera views, copied unchanged into the GLB. The viewer already makes an `Overview` and one view per room. |
-| `style` | no | `{palette: {name: "#rrggbb"}}`: the colour of any material below. |
+| `style` | no | `{palette, pattern}`: material colours and their procedural detail, see [`style`](#style). |
 | `probe` | no | `[x, y, z]` cm of the reflection probe. Default: the centre of the first room at z = 130. |
 | `name` | ignored | The output name is the YAML file name without extension. |
 
@@ -51,7 +51,7 @@ and cross; the bake welds them.
 | `h` | yes | Height, cm. |
 | `sill` | no | Height of the bottom, cm. Doors: `0`. Windows: `90`. |
 
-Doors get an architrave and a leaf ajar at 72 degrees. Windows get a frame, glass, a sill board and curtains; a window 100 cm
+Doors get an architrave and a leaf ajar at 72 degrees. Windows get a frame, glass, a sill board and pleated curtains drawn open on a rail; a window 100 cm
 or wider also gets a middle mullion.
 
 ## `furniture[]`
@@ -64,12 +64,24 @@ or wider also gets a middle mullion.
 | `z` | no | Height of the base, cm, to stand on a surface. Default `0`. |
 | `model` | no | A model id listed under `models:` in `bake/assets.yaml` (Poly Haven, CC0). It replaces the parametric piece. |
 | `material` | no | A model: paint it all in this material instead of its `paint` in `assets.yaml`. Kind `block`: its material. |
-| `rot` | no | Degrees about `z`. **Models only**; parametric pieces ignore it. Default `0`. |
+| `rot` | no | Degrees about `z`, around the footprint centre; `0` = front toward -y, `90` = toward +x. Default `0`. |
+| `wall` | no | Kind `tv`: `true` hangs it on the wall behind its footprint (no stand). |
 | `tris` | no | Triangle cap for a model, decimated above it. Default `8000`. |
 | `id` | ignored | For humans. |
 
-Parametric kinds: `sofa`, `table`, `bed`, `nightstand`, `wardrobe`, `counter`, `plant`, `rug`, `throw`, `books`,
-`floorlamp`, `tablelamp`, `pendant`. Any other `kind` (the sample uses `frame`, `vase`, `basket` and `succulent`) draws something only when it has a `model`. A model is placed with its front toward -y before `rot`.
+Parametric kinds: `sofa`, `armchair`, `table`, `bed`, `nightstand`, `wardrobe`, `counter`, `plant`, `rug`, `throw`, `books`,
+`floorlamp`, `tablelamp`, `pendant`, `tv`, `radiator`, `towel_radiator`, `curtain`, and `block` (a plain box of its `material`).
+The props, front toward -y and back against a wall on +y:
+
+| Kind | What it draws (`size` is its box) |
+|---|---|
+| `armchair` | A lounge chair: wood legs, a soft seat and cushion, rounded arms, a back leaning 12 degrees. |
+| `tv` | A 3 cm black slab with a screen glass (`black`, `screen`) on a small foot, or hung at the back with `wall: true`. |
+| `radiator` | A white panel radiator (`radiator`) 3 cm off the wall; the viewer draws its vertical ribs (pattern `ribs`). Use `z` for its height above the floor. |
+| `towel_radiator` | A ladder: two rails and horizontal tubes in groups of five, 5 cm off the wall. |
+| `curtain` | A pleated sheer on a rail along x, from `size` height down to 2 cm above the floor. Windows get a pair of these by themselves. |
+
+Any other `kind` (the sample uses `frame`, `vase`, `basket` and `succulent`) draws something only when it has a `model`. A model is placed with its front toward -y before `rot`.
 
 Models available out of the box: `modern_arm_chair_01`, `modern_coffee_table_01`, `side_table_01`,
 `potted_plant_04`, `ceramic_vase_01`, `wicker_basket_02`, `hanging_picture_frame_01`.
@@ -97,28 +109,32 @@ rooms, and flies between them. Values are centimetres in the same axes as the pl
 
 ## `style`
 
-Style A is flat and matte: every surface is one colour, no image texture. `style.palette` maps a material name to an sRGB hex
-colour; anything left out keeps its default (in `bake/madori_bake.py`).
+One look ([ADR 7](adr/0007-looks.md)): real material colours, matte, no image texture, plus a cheap procedural detail the
+viewer draws per material (wood planks, grain, tile grout, fabric weave, radiator ribs) and a soft grade.
 
 ```yaml
 style:
-  palette: {plaster: "#eeece8", parquet: "#d9c7aa", sofa: "#8e9cab"}
+  palette: {sofa: "#7d8d99"}        # material name -> sRGB hex
+  pattern: {lino: planks}           # material name -> planks | grain | tiles | weave | ribs
 ```
 
-| Material | Default | Used for |
-|---|---|---|
-| `plaster`, `ceiling` | `#eeece8` | walls, ceiling |
-| `trim` | `#f5f4f1` | skirting, plinths, ceiling roses |
-| `frame`, `curtain`, `rail` | `#f5f4f1`, `#e8e6e1`, `#a4a4a8` | door and window frames, doors, curtains and their rails (cut with the walls) |
-| `parquet`, `tile` | `#d9c7aa`, `#e6e8e8` | floors (light oak), worktops |
-| `wood`, `laminate` | `#d4c2a6`, `#e4dccf` | furniture (light oak) |
-| `sofa`, `bed`, `rug` | `#8e9cab`, `#eeedea`, `#dcd8d0` | fabrics |
-| `ceramic`, `leaf`, `ink`, `clay` | `#f2f0ec`, `#98a998`, `#5f6266`, `#b99a86` | pots, plants, dark and terracotta accents |
-| `metal`, `brass` | `#a4a4a8`, `#c2a878` | handles, lamp stands (metallic) |
+| Material | Default | pattern | Used for |
+|---|---|---|---|
+| `plaster`, `ceiling` | `#ebe6de`, `#efebe4` | | walls, ceiling |
+| `trim`, `frame` | `#f3f0ea` | | skirting, plinths, door and window frames, doors |
+| `curtain`, `rail` | `#eeebe4`, `#8c8f94` | weave, - | curtains and their rails (cut with the walls) |
+| `parquet` | `#b8875a` | planks | floors (oak) |
+| `tile` | `#c9c3b8` | tiles | floors, worktops, splashbacks |
+| `wood`, `laminate` | `#c48a55`, `#ece8e1` | grain, - | furniture (honey oak, white) |
+| `sofa`, `bed`, `rug` | `#7d8d99`, `#f3f1ec`, `#cdbb9f` | weave | fabrics |
+| `ceramic`, `leaf`, `ink`, `clay` | `#f3f1ed`, `#557d4a`, `#2b2d31`, `#b4673f` | | pots, plants, dark and terracotta accents |
+| `metal`, `brass` | `#8c8f94`, `#b8955a` | | handles, lamp stands (metallic) |
+| `black`, `screen`, `radiator` | `#1f2023`, `#0d0e11`, `#f2f1ed` | -, -, ribs | TV body and glass, radiators |
 
 Any other name (in `floor`, a block's `material`, a model's `paint`) is a material of its own with the `plaster` colour unless
 the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read; `finish` sets
-the colour only, the material keeps the surface name (the viewer cuts `plaster`, `frame`, `curtain` and `rail` by name).
+the colour only, the material keeps the surface name (the viewer cuts `plaster`, `frame`, `curtain` and `rail` by name, and
+draws the pattern of the surface name).
 
 The bake adds two materials of its own, for what the dollhouse cut exposes: `shell`, the outside faces of the walls and window
 frames (no room in front of them; the viewer lights them like the exterior clay, by the sky, since they are outside the light

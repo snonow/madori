@@ -21,7 +21,7 @@ layout checks, for example `MADORI_SIZE=256 MADORI_SAMPLES=4`.
 Pipeline: Blender builds the geometry with flat palette colours (style A, no image textures) and bakes one diffuse light map
 per lamp plus a base, a daylight and a reflection probe map with Cycles; glTF-Transform compresses the meshes with Meshopt;
 the light maps are 8-bit sRGB WebP (a gain per map in `asset.extras.madori`), which browsers decode natively, appended to the file.
-The sample bake is 1.53 MB (it was 6.2 MB with KTX2 textures); the 2048 px bake took 140 s on a GTX 1650.
+The sample bake is 1.30 MB (it was 6.2 MB with KTX2 textures); the 2048 px bake took 134 s on a GTX 1650.
 
 ## GPU or CPU
 

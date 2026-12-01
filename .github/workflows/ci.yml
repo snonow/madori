@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: pipx run yamllint -d relaxed examples
-      - run: python3 -m py_compile bake/madori_bake.py
+      - run: python3 -m py_compile bake/madori_bake.py && python3 bake/test_bake.py
   sources:
     runs-on: ubuntu-latest
     steps:
