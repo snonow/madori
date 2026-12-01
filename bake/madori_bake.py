@@ -140,11 +140,11 @@ def build():
         PLAIN[k] = tuple(v)
     for k, v in cfg.get("style", {}).get("palette", {}).items():
         PLAIN[k] = (v,) + PLAIN.get(k, ("", 0.85))[1:]
-    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name
+    FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name, for its colour:
+    # the material keeps the logical name, which the viewer reads (walls, frames and curtains are cut by name)
     slots = []
 
     def mat(name):
-        name = FIN.get(name, name)
         if name not in slots:
             slots.append(name)
         return slots.index(name)
@@ -332,8 +332,9 @@ def build():
         mid = (x0 + x1) / 2
         for d0, d1 in ((x0 + 1, mid - 0.3), (mid + 0.3, x1 - 1)):
             box(d0, y0 - 1.5, 10, d1, y0, h - 3, "wood", 0.5)           # doors
+        z1 = min(140, h - 10)  # handles at 100-140 cm, lower on a short cabinet
         for hx in (mid - 6, mid + 6):
-            box(hx - 0.5, y0 - 4, 100, hx + 0.5, y0 - 1.5, 140, "metal", 0.2)
+            box(hx - 0.5, y0 - 4, max(6, min(100, z1 - 40)), hx + 0.5, y0 - 1.5, z1, "metal", 0.2)
         box(x0 + 2, y0 + 2, 0, x1 - 2, y1 - 2, 6, "trim", 0.2)
 
     def counter(x0, y0, x1, y1, h):
@@ -447,14 +448,13 @@ def build():
     # no wall 30 cm in front is the outside of the shell ("shell": outside the bake, the viewer lights it like the exterior clay); a
     # furniture face with a wall 2 cm in front is pressed against it ("cap": its light map is black, the viewer paints it as the section)
     rooms = [(x, y, x + w, y + d) for x, y, w, d in (r["rect"] for r in cfg["rooms"])]
-    wall_mats = {FIN.get(n, n) for n in ("plaster", "frame", "curtain", "rail", "trim")}
-    PLAIN.setdefault("shell", PLAIN.get(FIN.get("plaster", "plaster"), PLAIN["plaster"]))
+    wall_mats = {"plaster", "frame", "curtain", "rail", "trim"}
     for f in bm.faces:
         if abs(f.normal.z) > 0.5:
             continue
         c, name = f.calc_center_median(), slots[f.material_index]
         far, near = (c + f.normal * 0.3) * 100, (c + f.normal * 0.02) * 100
-        if name in (FIN.get("plaster", "plaster"), FIN.get("frame", "frame")) and not inside(far, rooms) and not inside(far, walls):
+        if name in ("plaster", "frame") and not inside(far, rooms) and not inside(far, walls):
             f.material_index = mat("shell")
         elif name not in wall_mats and inside(near, walls):
             f.material_index = mat("cap")
@@ -506,7 +506,7 @@ def build():
         m.use_nodes, m.use_backface_culling = True, True
         nt = m.node_tree
         bsdf = nt.nodes["Principled BSDF"]
-        c, r, *mt = PLAIN.get(name, PLAIN["plaster"])
+        c, r, *mt = PLAIN.get(FIN.get(name, name)) or PLAIN.get(FIN.get("plaster", "plaster"), PLAIN["plaster"])  # shell, cap: the walls' colour
         bsdf.inputs["Base Color"].default_value, bsdf.inputs["Roughness"].default_value = lin(c), r
         bsdf.inputs["Metallic"].default_value = mt[0] if mt else 0
         tgt = nt.nodes.new("ShaderNodeTexImage")

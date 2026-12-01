@@ -174,7 +174,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   gx.fillStyle = gr; gx.fillRect(0, 0, 64, 64);
   const glow = new THREE.CanvasTexture(gc), halo = new THREE.Group();
   const env = pmrem.fromEquirectangular(Object.assign(await tex(m.env.texture), {mapping: THREE.EquirectangularReflectionMapping})).texture;
-  const fixtures = {}, halos = {}, lamps = [], solids = []; // solids: what hides a hotspot
+  const fixtures = {}, halos = {}, lamps = [], solids = [], walls = new THREE.Box3(); // solids: what hides a hotspot; walls: the flat's box
   gltf.scene.updateMatrixWorld();
   gltf.scene.traverse(o => {
     if (o.isLight) { // the lamp nodes stay (bindable) but the baked maps do the lighting
@@ -200,6 +200,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     // lit like the exterior clay, by the sky fill and the sun
     if (s.name === 'cap') {s.envMap = null; return;}
     solids.push(o);
+    if (s.name === 'plaster' || s.name === 'shell') walls.expandByObject(o);
     const cut = CUT.has(s.name);
     if (cut) Object.assign(s, {side: THREE.DoubleSide, alphaToCoverage: true});
     if (s.name === 'shell') {
@@ -213,7 +214,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     s.customProgramCacheKey = () => cut ? 'madori-cut' : 'madori';
   });
   scene.add(halo);
-  flat = new THREE.Box3().setFromObject(gltf.scene);
+  flat = walls.isEmpty() ? new THREE.Box3().setFromObject(gltf.scene) : walls; // the walls: a prop may stick out (the cut and the plinth follow the walls)
   cutU.uTop.value = flat.max.y - 0.005;
   cutU.uCutBox.value.set(flat.min.x + 0.2, flat.min.z + 0.2, flat.max.x - 0.2, flat.max.z - 0.2);
   scene.add(gltf.scene);

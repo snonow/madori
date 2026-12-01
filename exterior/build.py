@@ -92,7 +92,9 @@ for el in osm:
                 if p.is_valid and p.area > 4 and disc.contains(p.centroid):
                     h, hs = height(p, t)
                     heights[hs] = heights.get(hs, 0) + 1
-                    m = trimesh.creation.extrude_polygon(p, h)  # z up, x east, y north
+                    # 5 cm in: two buildings sharing a wall get no coplanar faces (they would flicker where the viewer cuts them open)
+                    q = p.buffer(-0.05, join_style="mitre")
+                    m = trimesh.creation.extrude_polygon(q if q.geom_type == "Polygon" else p, h)  # z up, x east, y north
                     m.vertices = m.vertices[:, [0, 2, 1]] * [1, 1, -1]  # -> glTF (x, up, -north): a rotation, winding kept
                     bmesh.append(m)
 

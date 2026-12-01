@@ -117,7 +117,8 @@ style:
 | `metal`, `brass` | `#a4a4a8`, `#c2a878` | handles, lamp stands (metallic) |
 
 Any other name (in `floor`, a block's `material`, a model's `paint`) is a material of its own with the `plaster` colour unless
-the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read.
+the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read; `finish` sets
+the colour only, the material keeps the surface name (the viewer cuts `plaster`, `frame`, `curtain` and `rail` by name).
 
 The bake adds two materials of its own, for what the dollhouse cut exposes: `shell`, the outside faces of the walls and window
 frames (no room in front of them; the viewer lights them like the exterior clay, by the sky, since they are outside the light
