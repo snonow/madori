@@ -8,7 +8,7 @@ Nothing here is a claim of a third-party audit. "Not verified" marks what was on
 
 | Severity | Finding |
 |---|---|
-| Medium | F1. The card cannot run under a CSP without `'unsafe-eval'` (KTX2 transcoder). |
+| Medium | F1. The card cannot run under a CSP without `'unsafe-eval'` (KTX2 transcoder). Fixed by MD-S4-02 (no KTX2). |
 | Medium | F2. Lab page: HTML injection through a lamp id from a glb chosen by URL (`?debug&glb=`). |
 | Medium | F3. Lab page: the Home Assistant address is taken from the URL, stored, and used as the OAuth redirect target. |
 | Low | F4. The card needs `style-src 'unsafe-inline'`. |
@@ -20,7 +20,7 @@ Nothing here is a claim of a third-party audit. "Not verified" marks what was on
 
 | Finding | Status |
 |---|---|
-| F1 | Not narrowable. `'wasm-unsafe-eval'` without `'unsafe-eval'` under a `<meta>` CSP (`NARROW=1 npm run test:e2e`): the viewer does not start, the transcoder worker needs `new Function`. `'unsafe-eval'` stays; the e2e test now runs the lab page under the least working policy, documented in [card.md](card.md#content-security-policy). Removing it means dropping KTX2 (JPEG/PNG textures) or a transcoder build without embind eval. |
+| F1 | Fixed (MD-S4-02): the bake no longer writes KTX2 textures and the viewer has no transcoder, so neither `'unsafe-eval'` nor `worker-src` is needed; the e2e test runs the lab page under `script-src 'unsafe-inline' 'wasm-unsafe-eval'` with `default-src 'none'`. Before: not narrowable. `'wasm-unsafe-eval'` without `'unsafe-eval'` under a `<meta>` CSP (`NARROW=1 npm run test:e2e`): the viewer does not start, the transcoder worker needs `new Function`. `'unsafe-eval'` stays; the e2e test now runs the lab page under the least working policy, documented in [card.md](card.md#content-security-policy). Removing it means dropping KTX2 (JPEG/PNG textures) or a transcoder build without embind eval. |
 | F2 | Fixed. `app/debug.js` builds DOM nodes with `textContent` (no `innerHTML`); `?glb=` and `?ext=` accept a same-origin relative path only (`samePath` in `card/src/logic.js`). Tests: `logic.test.js` (samePath), e2e (a lamp id `<img onerror>` stays text; no request to a cross-origin glb). |
 | F3 | Fixed. `?hass=` shows the address and a "Connect to <host>" button; nothing is followed or stored on load. The address is stored after the login came back (`auth.data.hassUrl`). Only http(s) origins are accepted (`hassOrigin`). Tests: `logic.test.js`, e2e (no navigation, no request to that host, `localStorage` empty). |
 | F4 | Open (accepted: inline style on the lamp dots). |
@@ -53,16 +53,16 @@ Test: the built `card/dist/madori-card.js` loaded in a page served with a strict
 the sample flat, headless Chromium (SwiftShader). The page counts as working when the viewer fires `madori-ready`.
 
 - [x] **No `eval`, no `new Function` in the project's code or its bundle's own modules**: `grep` on the bundle finds neither.
-- [ ] **Does not need `'unsafe-eval'`: fails (F1).** With
+- [x] **Does not need `'unsafe-eval'`: fixed since MD-S4-02** (no KTX2, no transcoder). Before, with
   `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self'`
   the viewer never becomes ready: `EvalError: Evaluating a string as JavaScript violates ... 'unsafe-eval'`, thrown in the
-  Basis Universal transcoder worker (`newFunc` / `craftInvokerFunction`, Emscripten embind). Adding `'unsafe-eval'` to `script-src` makes it ready.
+  Basis Universal transcoder worker (`newFunc` / `craftInvokerFunction`, Emscripten embind).
 - [x] **No inline script**: the card is one external module; the policy above had no `'unsafe-inline'` in `script-src`.
 - [x] **No CDN, no third-party fetch**: with `connect-src 'self' data: blob:` and no external host the viewer loads. URLs
-  in the bundle are comments and XML namespaces. The wasm and worker come from `data:` and `blob:` URLs built in the bundle (`engine/src/viewer.js:11,62-63`).
+  in the bundle are comments and XML namespaces. The Meshopt wasm is inlined in the bundle.
 - [ ] **Does not need inline styles: fails (F4).** With `style-src 'self'` the browser reports
   "Applying inline style violates ... style-src" (the lamp dots, `card/src/madori-view.js:116`); the card still starts, the dots lose their colour.
-- Minimum policy found: `script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`.
+- Minimum policy (since MD-S4-02): `script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`.
   Not tested inside Home Assistant itself, which sets no CSP of its own by default.
 - The lab page (`app/dist/index.html`) is one file with inline scripts and styles by design; it needs `'unsafe-inline'`.
 
@@ -122,6 +122,6 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 
 ## Open items for sign-off
 
-1. Decide on F1: ship a CSP note (done in [card.md](card.md)) or replace the KTX2 transcoder path.
+1. F1: done, the KTX2 transcoder path is gone (MD-S4-02).
 2. Fix F2 and F3 in `app/` (owned by the engine/card/app work).
 3. Pin the bake tools (F5) before the first release.

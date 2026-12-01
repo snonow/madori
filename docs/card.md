@@ -52,7 +52,10 @@ displayed yet.
 - Tap a lamp or its dot: a sheet with on/off, brightness, colour temperature (2000 to 6500 K) and hue.
   Commands go through `light.turn_on` / `turn_off` and are applied optimistically; a failed call rolls back and shows a toast.
 - The room buttons fly the camera; with `prefers-reduced-motion` the camera jumps.
-- Drag to orbit.
+- The view opens on a dollhouse overview: the ceiling is off and the walls between you and the rooms are cut down to 1 m.
+  Tap a room to zoom to it, tap outside the flat to go back to the overview. Drag to orbit.
+- With `exterior.lat`/`lon` the sky follows the sun (blue by day, a dusk gradient at sunset) and the flat turns dark after
+  sunset, lit by its lamps. Without them the view stays at dusk.
 - Empty, loading and error states are shown in the card; "Try again" restarts the viewer.
 
 ## Authentication
@@ -63,16 +66,15 @@ The standalone page is different, see [security-review.md](security-review.md#to
 ## Content Security Policy
 
 If your Home Assistant sits behind a proxy that sets a CSP, the card needs at least
-`script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`
-(measured, see [security-review.md](security-review.md#2-card-csp)). `'unsafe-eval'` comes from the KTX2 texture
-transcoder (Emscripten embind calls `new Function` inside the worker); `'wasm-unsafe-eval'` alone was tried and does not do, so `'unsafe-eval'` stays.
-The card loads nothing from a CDN or any other host. The e2e test runs the lab page under this policy as a `<meta>` CSP
-(`NARROW=1 npm run test:e2e` drops `'unsafe-eval'` to show the failure). The lab page is one file and also needs `'unsafe-inline'` for scripts and styles.
+`script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' data: blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'`
+(see [security-review.md](security-review.md#2-card-csp)). `'wasm-unsafe-eval'` is the Meshopt geometry decoder; there is no
+`'unsafe-eval'` and no worker since the glb has no KTX2 textures. The card loads nothing from a CDN or any other host.
+The e2e test runs the lab page under this policy as a `<meta>` CSP. The lab page is one file and also needs `'unsafe-inline'` for scripts and styles.
 
 ## Standalone lab page
 
 `npm run build:app` in `card/` writes one file, `app/dist/index.html`. Next to a `sample-flat.glb` it runs the demo
-(`?demo`, also the default). Query parameters: `?view=Name`, `?cam=x,y,z,tx,ty,tz` (cm), `?debug` (raw light panel),
+(`?demo`, also the default). Query parameters: `?view=Name` (`Overview` or a room name), `?cam=x,y,z,tx,ty,tz` (cm), `?time=<ISO>` (fixed sun), `?noext`, `?debug` (raw light panel),
 `?glb=<path>` (a same-origin relative path only; anything else is ignored), `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
 
 `?hass=<url>` connects to a Home Assistant over its OAuth login; the page then needs a `madori.json` next to it

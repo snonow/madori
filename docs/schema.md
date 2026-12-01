@@ -20,7 +20,8 @@ usable `model` is skipped without a message. Check the bake log and the referenc
 | `lamps` | yes | List of lamps. At least one is needed for the light maps to mean anything. |
 | `camera` | yes | First view and the reference render. |
 | `doors`, `windows`, `furniture` | no | Default to empty. |
-| `views` | no | Named camera views, copied unchanged into the GLB. |
+| `views` | no | Extra named camera views, copied unchanged into the GLB. The viewer already makes an `Overview` and one view per room. |
+| `style` | no | `{palette: {name: "#rrggbb"}}`: the colour of any material below. |
 | `probe` | no | `[x, y, z]` cm of the reflection probe. Default: the centre of the first room at z = 130. |
 | `name` | ignored | The output name is the YAML file name without extension. |
 
@@ -29,8 +30,9 @@ usable `model` is skipped without a message. Check the bake log and the referenc
 | Key | Required | Meaning |
 |---|---|---|
 | `rect` | yes | `[x, y, width, depth]` of the floor. |
-| `floor` | yes | A material name. The sample uses `parquet` and `tile`; the names are those of `bake/assets.yaml` (textured) plus the plain materials in the script. |
-| `id`, `name` | ignored | For humans. The UI lists `views`, not rooms. |
+| `floor` | yes | A material name. The sample uses `parquet` and `tile`; see [`style`](#style). |
+| `name` | no | The room's name in the viewer: a room button, and a tap on that floor zooms to it. Default: `id`. |
+| `id` | no | For humans, and the name when `name` is absent. |
 
 The ceiling is one plane over the bounding box of all walls, hidden when seen from above.
 
@@ -61,6 +63,7 @@ or wider also gets a middle mullion.
 | `size` | yes | `[width, depth, height]`. For a model, the box the model is stretched to fit (not uniform: it is scaled per axis). |
 | `z` | no | Height of the base, cm, to stand on a surface. Default `0`. |
 | `model` | no | A model id listed under `models:` in `bake/assets.yaml` (Poly Haven, CC0). It replaces the parametric piece. |
+| `material` | no | A model: paint it all in this material instead of its `paint` in `assets.yaml`. Kind `block`: its material. |
 | `rot` | no | Degrees about `z`. **Models only**; parametric pieces ignore it. Default `0`. |
 | `tris` | no | Triangle cap for a model, decimated above it. Default `8000`. |
 | `id` | ignored | For humans. |
@@ -68,9 +71,9 @@ or wider also gets a middle mullion.
 Parametric kinds: `sofa`, `table`, `bed`, `nightstand`, `wardrobe`, `counter`, `plant`, `rug`, `throw`, `books`,
 `floorlamp`, `tablelamp`, `pendant`. Any other `kind` (the sample uses `frame`, `vase`, `basket` and `succulent`) draws something only when it has a `model`. A model is placed with its front toward -y before `rot`.
 
-Models available out of the box: `modern_arm_chair_01`, `modern_coffee_table_01`, `side_table_01`, `potted_plant_02`,
+Models available out of the box: `modern_arm_chair_01`, `modern_coffee_table_01`, `side_table_01`,
 `potted_plant_04`, `ceramic_vase_01`, `wicker_basket_02`, `hanging_picture_frame_01`.
-Adding one means adding its Poly Haven id to `assets.yaml`.
+Adding one means adding its Poly Haven id and its `paint` (palette material) to `assets.yaml`.
 
 ## `lamps[]`
 
@@ -88,8 +91,33 @@ Each lamp is one point light (radius 8 cm) with its own light map.
 ## `camera` and `views`
 
 `camera: {at: [x, y, z], look: [x, y, z]}` is the first view and the reference render.
-`views: {Name: {position: [x, y, z], target: [x, y, z]}}` are the named views; the card shows them as room buttons and
-flies between them. Values are centimetres in the same axes as the plan.
+`camera` also sets the direction of the overview: the viewer looks at the flat along `look - at`, from 50 degrees up.
+`views: {Name: {position: [x, y, z], target: [x, y, z]}}` are extra named views; the card shows them next to `Overview` and the
+rooms, and flies between them. Values are centimetres in the same axes as the plan.
+
+## `style`
+
+Style A is flat and matte: every surface is one colour, no image texture. `style.palette` maps a material name to an sRGB hex
+colour; anything left out keeps its default (in `bake/madori_bake.py`).
+
+```yaml
+style:
+  palette: {plaster: "#f1ece5", parquet: "#cdb494", sofa: "#8da2b8"}
+```
+
+| Material | Default | Used for |
+|---|---|---|
+| `plaster`, `ceiling` | `#f1ece5` | walls, ceiling |
+| `trim` | `#f6f4f0` | skirting, plinths, ceiling roses |
+| `frame`, `curtain`, `rail` | `#f6f4f0`, `#e6e0d7`, `#a4a4a8` | door and window frames, doors, curtains and their rails (cut with the walls) |
+| `parquet`, `tile` | `#cdb494`, `#e8ebec` | floors, worktops |
+| `wood`, `laminate` | `#b58a60`, `#c9a47c` | furniture |
+| `sofa`, `bed`, `rug` | `#8da2b8`, `#eee9e2`, `#d9cfc1` | fabrics |
+| `ceramic`, `leaf`, `ink`, `clay` | `#f4f1ec`, `#9fb09a`, `#6c6b6d`, `#c08a6a` | pots, plants, dark and terracotta accents |
+| `metal`, `brass` | `#a4a4a8`, `#c9a46a` | handles, lamp stands (metallic) |
+
+Any other name (in `floor`, a block's `material`, a model's `paint`) is a material of its own with the `plaster` colour unless
+the palette names it. `presets: {name: [hex, roughness, metallic]}` and `finish: {surface: name}` are older, still read.
 
 ## What the bake does not model
 

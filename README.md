@@ -4,7 +4,7 @@
 Blender bakes the light of every lamp once; your browser mixes those light maps live from the states in Home Assistant.
 Turn a lamp on and the room lights up. No GPU server, no streaming.
 
-![The living room of the sample flat, lit by its lamps](docs/img/hero.png)
+![The sample flat as a dollhouse at dusk, lit by its lamps](docs/img/hero.png)
 
 **[Live demo](https://snonow.github.io/madori/)**: a fictional flat on an in-memory source, no Home Assistant needed.
 
@@ -13,8 +13,10 @@ Turn a lamp on and the room lights up. No GPU server, no streaming.
 - A Lovelace card (`custom:madori-card`) and a standalone page, both Lit web components in one file.
 - Baked global illumination: each lamp has its own light map, mixed per frame by brightness and colour. Dimming and
   colour temperature are exact, not faked.
-- Tap a lamp to switch it, dim it, change its colour temperature or hue. Named camera views act as rooms; scenes are buttons.
-- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically.
+- Tap a lamp to switch it, dim it, change its colour temperature or hue. Tap a room to zoom to it; scenes are buttons.
+- Style A: a clean matte "clay" dollhouse seen from above, near walls cut down to 1 m, a sky that follows the sun and a dark
+  night style after sunset where the lamps carry the scene. Colours come from a palette you can change in the YAML.
+- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically. The sample is a 1.4 MB glb.
 - The card reuses the Home Assistant connection it is given. It never asks for, receives or stores a token.
 - Optional 3D surroundings from open data ([exterior](docs/exterior.md)).
 
@@ -64,7 +66,7 @@ camera: {at: [30, 25, 140], look: [230, 200, 65]}
 uv run bake/madori_bake.py my-home.yaml out/    # writes out/my-home.glb
 ```
 
-Needs Blender 4.5, `uv`, Node and `toktx`. The script is written for a CUDA GPU; see [docs/bake.md](docs/bake.md) for what
+Needs Blender 4.5, `uv` and Node. The script is written for a CUDA GPU; see [docs/bake.md](docs/bake.md) for what
 is verified on GPU and CPU, the CC0 asset cache and the licences.
 
 ## Exterior from open data
@@ -87,8 +89,8 @@ flowchart LR
 
 | Folder | Role |
 |---|---|
-| `bake/` | YAML to GLB: geometry, Poly Haven (CC0) materials and models, Cycles light maps, KTX2 + Meshopt |
-| `engine/` | The viewer (three.js): mixes light maps, picking, camera flights |
+| `bake/` | YAML to GLB: geometry, palette colours, Poly Haven (CC0) models, Cycles light maps (WebP), Meshopt |
+| `engine/` | The viewer (three.js): mixes light maps, dollhouse cut, sky and night style, picking, camera flights |
 | `sources/` | Where states come from (Home Assistant, mock) and how commands go back |
 | `card/` | The HACS card and the lab page `app/` |
 | `exterior/` | Optional open-data surroundings |
