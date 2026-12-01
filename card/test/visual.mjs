@@ -17,9 +17,9 @@ let bad = 0;
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
   // the sun of the sample flat (Lyon) on 1 December: dusk (style A), noon, night (style C); and a room zoomed in at dusk
-  const shots = { evening: '15:55&view=Overview', day: '11:30&view=Overview', night: '21:00&view=Overview', kitchen: '15:55&view=Kitchen' };
-  for (const [name, q] of Object.entries(shots)) {
-    await page.goto(`${url}?demo&noext&low=0&post=0&dpr=1&time=2026-12-01T${q.replace('&', 'Z&')}`);
+  const shots = { evening: ['15:55', 'Overview'], day: ['11:30', 'Overview'], night: ['21:00', 'Overview'], kitchen: ['15:55', 'Kitchen'] };
+  for (const [name, [time, view]] of Object.entries(shots)) {
+    await page.goto(`${url}?demo&noext&low=0&post=0&dpr=1&time=2026-12-01T${time}Z&view=${view}`);
     await page.waitForFunction(() => window.madoriReady, null, { timeout: 120000 });
     await page.waitForTimeout(500);
     const shot = await page.screenshot({ animations: 'disabled' });
