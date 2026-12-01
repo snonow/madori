@@ -45,7 +45,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // 
     glb: samePath(q.get('glb'), './sample-flat.glb'),
     poster: document.getElementById('poster')?.src, // painted by the html before any script runs
     // the sample flat sits on the 4th floor of a building facing Place Bellecour, Lyon (exterior.glb, open data): its window wall (y = 0) faces south
-    exterior: { glb: q.has('noext') ? undefined : samePath(q.get('ext'), './exterior.glb'), offset: [-600, -8270], floor: 12, rotation: 0, attribution: '© OpenStreetMap contributors (ODbL) · IGN data, Licence Ouverte Etalab 2.0', lat: 45.7578, lon: 4.832, time: q.get('time') ?? undefined },
+    exterior: { glb: q.has('noext') ? undefined : samePath(q.get('ext'), './exterior.glb'), offset: [-600, -8320], floor: 12, rotation: 0, attribution: '© OpenStreetMap contributors (ODbL) · IGN data, Licence Ouverte Etalab 2.0', lat: 45.7578, lon: 4.832, time: q.get('time') ?? undefined },
     intro: !(q.has('view') || q.has('cam') || q.has('nointro')),
     quality: { low: q.has('low') ? q.get('low') === '1' : undefined, post: q.has('post') ? q.get('post') === '1' : undefined, pixelRatio: +q.get('dpr') || undefined },
     bindings: Object.fromEntries(Object.keys(evening).map((id) => [id, { effect: 'light', params: { name: id.replace('light.example_', '').replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) } }])),
