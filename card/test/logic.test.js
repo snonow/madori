@@ -59,6 +59,7 @@ test('isCut: the near walls go down to the cut height, the far wall stays', () =
   assert.ok(!isCut([3, 2, -5.45], s), 'far wall');
   assert.ok(!isCut([3, 2, 3], s), 'outside the flat');
   assert.ok(Math.abs(cutHeight(10, 0, 2.5) - 1) < 1e-9 && Math.abs(cutHeight(1.6, 0, 2.5) - 2.6) < 1e-9, 'cut only from above');
+  assert.ok(Math.abs(cutHeight(2.3, 0, 2.5) - 1) < 1e-9, 'a close framing just under the ceiling still sees over the walls');
   assert.deepEqual(mood(-20), { day: 0, night: 1 }); assert.deepEqual(mood(0), { day: 0, night: 0 }); assert.deepEqual(mood(40), { day: 1, night: 0 });
 });
 

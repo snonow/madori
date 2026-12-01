@@ -1,5 +1,5 @@
 // Headless check on the real engine at phone size: the overview fills the screen, a lamp's sheet, a room's sheet driving its lights, all off and a
-// scene, the camera sheet, the camera kept out of the walls; then the security checks.
+// scene, the camera sheet, no gesture moving the camera; then the security checks.
 // Run under: flock /tmp/madori-browser.lock npm run test:e2e   (CHROME_PATH optional)
 import assert from 'node:assert/strict';
 import { start } from './serve.mjs';
@@ -58,9 +58,21 @@ try {
   await page.getByRole('dialog', { name: 'Living room' }).locator('img').waitFor();
   await page.keyboard.press('Escape');
 
-  // the camera cannot go into the walls: pushed inside the flat at knee height, it comes out above the walls
-  const cam = await engine(async () => { await window.madori.flyTo({ position: [300, 275, 60], target: [300, 400, 50] }, 0); return window.madori.camera.position; });
-  assert.ok(cam[2] > 250, `the camera rose above the walls (${cam})`);
+  // no gesture moves the camera (ADR 8): a drag, a wheel and a two-finger pinch on the 3D leave the same camera and the same frame
+  // (a fixed time: the demo's motion sensor stays on, so the frame can only change by the camera)
+  await page.goto(`${url}?demo&noext&time=2026-12-01T15:55Z`);
+  await page.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
+  await page.waitForTimeout(500);
+  const still = async () => ({ cam: await engine(() => JSON.stringify(window.madori.camera)), png: (await page.screenshot()).toString('base64') });
+  const before = await still();
+  await page.mouse.move(200, 120); await page.mouse.down(); await page.mouse.move(330, 260, { steps: 8 }); await page.mouse.up();
+  await page.mouse.wheel(0, -600);
+  const cdp = await page.context().newCDPSession(page), touch = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 195 - d, y: 200, id: 1 }, { x: 195 + d, y: 200, id: 2 }] });
+  await touch('touchStart', 20); for (const d of [40, 70, 100]) await touch('touchMove', d); await touch('touchEnd');
+  await page.waitForTimeout(300);
+  const after = await still();
+  assert.equal(after.cam, before.cam, 'a gesture moved the camera');
+  assert.ok(after.png === before.png, 'a gesture changed the frame');
   assert.deepEqual(errors, []);
 
   // security (docs/security-review.md): a lamp id from the glb is text, never markup (F2)

@@ -23,6 +23,15 @@ try {
     await page.waitForFunction(() => window.madoriReady, null, { timeout: 120000 });
     await page.waitForTimeout(500);
     const shot = await page.screenshot({ animations: 'disabled' });
+    // the flat is drawn: inside the middle of its projection, few pixels are the sky (a vertical gradient: the left edge of the same row), as
+    // when a second draw in one frame kept the first one's depth and the flat vanished (the old references had it)
+    const bb = await page.evaluate(() => { const ps = window.madori.rooms.flatMap(({ rect: [x, y, w, d] }) => [[x, y, 0], [x + w, y + d, 0], [x + w, y, 0], [x, y + d, 0]]).map((p) => window.madori.project(p)); return [Math.min(...ps.map((p) => p.x)), Math.min(...ps.map((p) => p.y)), Math.max(...ps.map((p) => p.x)), Math.max(...ps.map((p) => p.y))]; });
+    const img = PNG.sync.read(shot), at = (x, y, k) => img.data[(y * img.width + x) * 4 + k];
+    let sky = 0, all = 0;
+    for (let y = Math.round(bb[1] + (bb[3] - bb[1]) * 0.3); y < bb[3] - (bb[3] - bb[1]) * 0.3; y += 4) for (let x = Math.round(bb[0] + (bb[2] - bb[0]) * 0.3); x < bb[2] - (bb[2] - bb[0]) * 0.3; x += 4) {
+      all++; if ([0, 1, 2].reduce((s, k) => s + Math.abs(at(x, y, k) - at(2, y, k)), 0) < 12) sky++;
+    }
+    assert.ok(sky / all < 0.3, `${name}: ${Math.round(sky / all * 100)}% of the middle of the flat is sky`);
     const ref = `${dir}ref/${name}.png`;
     if (process.env.UPDATE || !existsSync(ref)) { writeFileSync(ref, shot); console.log('wrote', ref); continue; }
     const a = PNG.sync.read(readFileSync(ref)), b = PNG.sync.read(shot), diff = new PNG({ width: a.width, height: a.height });

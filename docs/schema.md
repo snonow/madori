@@ -50,8 +50,11 @@ and cross; the bake welds them.
 | `w` | yes | Width, cm. |
 | `h` | yes | Height, cm. |
 | `sill` | no | Height of the bottom, cm. Doors: `0`. Windows: `90`. |
+| `open` | no | Doors: how far the leaf is open, degrees. `0` = closed. Default `72`. |
+| `hinge` | no | Doors: `start` (the jamb at the low x or y end of the opening) or `end`. Default `start`. |
+| `swing` | no | Doors: `1`, the leaf opens toward +y (a wall along x) or +x (a wall along y); `-1`, the other side. Default `1`. |
 
-Doors get an architrave and a leaf ajar at 72 degrees. Windows get a frame, glass, a sill board and pleated curtains drawn open on a rail; a window 100 cm
+Doors get an architrave and a leaf, hinged on the face of the side it opens to. Windows get a frame, glass, a sill board and pleated curtains drawn open on a rail; a window 100 cm
 or wider also gets a middle mullion.
 
 ## `furniture[]`
@@ -66,11 +69,13 @@ or wider also gets a middle mullion.
 | `material` | no | A model: paint it all in this material instead of its `paint` in `assets.yaml`. Kind `block`: its material. |
 | `rot` | no | Degrees about `z`, around the footprint centre; `0` = front toward -y, `90` = toward +x. Default `0`. |
 | `wall` | no | Kind `tv`: `true` hangs it on the wall behind its footprint (no stand). |
+| `panels` | no | Kind `noren`: how many cloths hang from the rod. Default `2`. |
 | `tris` | no | Triangle cap for a model, decimated above it. Default `8000`. |
 | `id` | ignored | For humans. |
 
 Parametric kinds: `sofa`, `armchair`, `table`, `bed`, `nightstand`, `wardrobe`, `counter`, `plant`, `rug`, `throw`, `books`,
-`floorlamp`, `tablelamp`, `pendant`, `tv`, `radiator`, `towel_radiator`, `curtain`, and `block` (a plain box of its `material`).
+`floorlamp`, `tablelamp`, `pendant`, `tv`, `radiator`, `towel_radiator`, `curtain`, `noren`, `closet`, and `block` (a plain box of its
+`material`).
 The props, front toward -y and back against a wall on +y:
 
 | Kind | What it draws (`size` is its box) |
@@ -79,7 +84,9 @@ The props, front toward -y and back against a wall on +y:
 | `tv` | A 3 cm black slab with a screen glass (`black`, `screen`) on a small foot, or hung at the back with `wall: true`. |
 | `radiator` | A white panel radiator (`radiator`) 3 cm off the wall; the viewer draws its vertical ribs (pattern `ribs`). Use `z` for its height above the floor. |
 | `towel_radiator` | A ladder: two rails and horizontal tubes in groups of five, 5 cm off the wall. |
-| `curtain` | A pleated sheer on a rail along x, from `size` height down to 2 cm above the floor. Windows get a pair of these by themselves. |
+| `curtain` | A sheer with soft, uneven folds that flare at the hem, on a rail along x, from `size` height down to 2 cm above the floor. Windows get a pair of these by themselves. |
+| `noren` | A split curtain: a rod along x, `size` wide, at `z + size[2]`, and `panels` cloths (its `material`) hanging down to `z`. |
+| `closet` | A built-in wardrobe filling a recess: two white sliding doors on offset tracks, a head track, slim pulls. Part of the walls: the dollhouse cuts it with them. |
 
 Any other `kind` (the sample uses `frame`, `vase`, `basket` and `succulent`) draws something only when it has a `model`. A model is placed with its front toward -y before `rot`.
 
@@ -97,13 +104,17 @@ Each lamp is one point light (radius 8 cm) with its own light map.
 | `at` | yes | `[x, y, z]` cm. |
 | `kelvin` | no | Colour temperature of the baked colour. Default `3000`. |
 | `level` | no | Brightness the viewer starts with (1 = full), also used for this lamp in the reflection probe. The light map itself is always baked at full power, so `level` can be changed later without a rebake only through the viewer. Default `1`. |
-| `fixture` | no | The visible emissive part: `globe` (sphere, 13 cm radius), `spot` (disc in the ceiling), `none` (nothing, a model is the shade). Anything else, or absent, gives a table-lamp frustum shade. |
+| `fixture` | no | The visible emissive part: `globe` (sphere, `size` cm across, default 26), `spot` (disc in the ceiling), `dome` (a flush ceiling light, 30 cm), `bar` (a light bar on a wall: `length` cm, default 20, shining along `facing` [dx, dy]; an area light), `none` (nothing, a model is the shade). Anything else, or absent, gives a table-lamp frustum shade. |
 | `entity` | no | The Home Assistant entity the card binds this lamp to, for example `light.living_room_ceiling`. Default empty (the lamp then cannot be controlled from the card). |
+
+The bake prints a warning for every two furniture footprints, or a footprint and a wall, that go more than 1 cm into each other
+(outside door and window openings; rugs, throws and blocks of one material are exempt): something drawn through something else.
 
 ## `camera` and `views`
 
-`camera: {at: [x, y, z], look: [x, y, z]}` is the first view and the reference render.
-`camera` also sets the direction of the overview: the viewer looks at the flat along `look - at`, from 50 degrees up.
+`camera: {at: [x, y, z], look: [x, y, z], elevation: 55}` is the first view and the reference render.
+`camera` also sets the fixed angle of the dollhouse (the overview and every room framing): the viewer looks at the flat along
+`look - at` in plan, from `elevation` degrees up (default 55). The user cannot turn it ([ADR 8](adr/0008-fixed-camera.md)).
 `views: {Name: {position: [x, y, z], target: [x, y, z]}}` are extra named views; the card shows them next to `Overview` and the
 rooms, and flies between them. Values are centimetres in the same axes as the plan.
 
@@ -116,6 +127,7 @@ viewer draws per material (wood planks, grain, tile grout, fabric weave, radiato
 style:
   palette: {sofa: "#7d8d99"}        # material name -> sRGB hex
   pattern: {lino: planks}           # material name -> planks | grain | tiles | weave | ribs
+  cut: [wall_tile]                  # materials the dollhouse cuts with the walls (what clads them)
 ```
 
 | Material | Default | pattern | Used for |
