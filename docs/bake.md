@@ -6,7 +6,7 @@
 uv run bake/madori_bake.py my-home.yaml out/      # out/my-home.glb, plus the light maps and reference.png
 ```
 
-`MADORI_SIZE` (light map pixels, default 2048) and `MADORI_SAMPLES` (Cycles samples, default 128) shrink a bake for
+`MADORI_SIZE` (light map pixels, default 2048) and `MADORI_SAMPLES` (Cycles samples, default 512) shrink a bake for
 layout checks, for example `MADORI_SIZE=256 MADORI_SAMPLES=4`.
 
 ## Requirements
@@ -19,9 +19,12 @@ layout checks, for example `MADORI_SIZE=256 MADORI_SAMPLES=4`.
 | Network | The first bake downloads the CC0 models it uses from Poly Haven (below). |
 
 Pipeline: Blender builds the geometry with flat palette colours (style A, no image textures) and bakes one diffuse light map
-per lamp plus a base, a daylight and a reflection probe map with Cycles; glTF-Transform compresses the meshes with Meshopt;
-the light maps are 8-bit sRGB WebP (a gain per map in `asset.extras.madori`), which browsers decode natively, appended to the file.
-The sample bake is 1.30 MB (it was 6.2 MB with KTX2 textures); the 2048 px bake took 134 s on a GTX 1650.
+per lamp (grey) plus a daylight map (the sky through the windows only: a sky panel outside each outer window, the world black) and a
+reflection probe with Cycles, each denoised by OIDN guided by baked albedo and normals ([ADR 9](adr/0009-window-light-live-sun.md));
+the sun is not baked, the viewer draws it live. Light map islands get their texels by what they are (furniture more, the outside of the
+walls and the ceiling almost none). glTF-Transform compresses the meshes with Meshopt; the light maps are 8-bit sRGB WebP (a gain per map
+in `asset.extras.madori`), which browsers decode natively, appended to the file. The bake prints each room's daylight floor median
+against the brightest room. The sample bake is 1.33 MB; the 2048 px, 512 sample bake took 367 s on a GTX 1650.
 
 ## GPU or CPU
 

@@ -68,10 +68,17 @@ Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain 
 
 - The view opens on the whole flat, framed to fill the screen above the dock (portrait or landscape). The ceiling is off and the
   walls between you and the rooms are cut down to 1 m. The camera is never free ([ADR 8](adr/0008-fixed-camera.md)): no drag,
-  pinch or wheel moves it, only taps on rooms and Back. The angle is the yaml `camera` direction, `camera.elevation` degrees up.
+  pinch or wheel moves it. The angle is the yaml `camera` direction, `camera.elevation` degrees up, turned by one of four
+  **viewpoint stops** a quarter turn apart ([ADR 9](adr/0009-window-light-live-sun.md)): a horizontal swipe on the 3D, the turn button
+  (top left) or the arrow keys go to the next stop, with a short swing; the overview and the selected room are framed again from there.
+- The rooms carry a small label (in a room, its zones do); the floor under the mouse, or under a finger as it presses, is tinted softly.
 - **Tap a room**: it is tinted, the camera eases to it and a sheet drives all its lights at once: on/off, brightness, warm to cool
-  white, and colour swatches. The lights of a room are the bound lamps inside its `rect` (a lamp on a wall goes to the nearest room).
-- **Tap a lamp dot**: the same sheet for that lamp only; its room name at the top goes back to the whole room.
+  white, and colour swatches. The lights of a room are the bound lamps inside its `rect` and its zones' (a lamp on a wall goes to the
+  nearest rect). The sheet shows the path from the home (**Home** goes back to the overview), the room's zones and its lights as chips;
+  lamps with no entity are counted as fixtures not connected.
+- **Zones** (yaml `rooms[].in`): a tap in the overview selects the whole room, a tap inside the selected room selects that zone (its own
+  framing, tint and lights); the path goes back up.
+- **Tap a lamp dot** (or its chip): the same sheet for that lamp only; the path at the top goes back to its room (and zone).
 - **Tap a camera**: its stream. Tap outside the flat, press Escape, × or swipe the sheet down: back to the overview.
 - **The dock** (overview): the time of day (with `exterior.lat`/`lon`: it starts at the real time and moves the sun, the sky and
   the daylight in the flat; the time label goes back to now), **All off** and your scenes.

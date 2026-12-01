@@ -1,4 +1,5 @@
-// Baked light (ADR 0002) on flat matte materials: diffuse = albedo * sum(map_i * rgb_i * level_i), specular from a baked probe.
+// Baked light (ADR 0002) on flat matte materials: diffuse = albedo * sum(map_i * rgb_i * level_i), specular from a baked probe. The daylight
+// map is the sky through the windows only; the sun is one live directional light with a shadow map, so its patches follow the time (ADR 9).
 // Style A: a dollhouse seen from above, the near walls cut down per pixel, a time-of-day sky; style C (dark) after sunset.
 // Render on demand only. Coordinates in this API are the yaml's: cm, x right, y forward, z up.
 import * as THREE from 'three';
@@ -24,16 +25,22 @@ THREE.ShaderChunk.tonemapping_fragment = `#if defined( TONE_MAPPING )
   gl_FragColor.rgb = max((gl_FragColor.rgb + ${BRIGHTNESS.toFixed(3)} - .5) * ${(1 + CONTRAST).toFixed(3)} + .5, 0.);
   gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722))), gl_FragColor.rgb, ${(1 + SATURATION).toFixed(3)});
 #endif`;
-// interior materials are lit by the baked maps only: the sun and the sky fill belong to the exterior
+// interior materials: the baked maps, plus the sun (the one directional light, shadowed, scaled by uSun: indoors it is set against the baked
+// sky, not the exterior clay's fill); the sky fill (hemisphere) belongs to the exterior
+const SUN_UNI = {uSun: {value: 0}};
 const noExteriorLights = s => {
-  s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
-    .replace('#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )', '#if 0').replace('#if ( NUM_HEMI_LIGHTS > 0 )', '#if 0'));
+  Object.assign(s.uniforms, SUN_UNI);
+  s.fragmentShader = 'uniform float uSun;\n' + s.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin
+    .replaceAll('RE_Direct( directLight,', 'directLight.color *= uSun; RE_Direct( directLight,').replace('#if ( NUM_HEMI_LIGHTS > 0 )', '#if 0'));
 };
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 // sky gradients (sRGB: horizon, zenith) and the section cap (linear) of the three moods; dusk is style A, night style C
 const SKY = {dusk: ['#bfaaa2', '#262c44'], day: ['#f4f2ee', '#bfd3e8'], night: ['#121624', '#020306']};
 const CAP = {dusk: [0.07, 0.066, 0.064], day: [0.12, 0.115, 0.11], night: [0.02, 0.02, 0.022]}; // a soft warm poche, as an architect's section
-const NOON = 320; // the baked daylight level is a dusk; full sun is this many times brighter (with the lamps off, a December noon reads as a bright room)
+// the sky through the windows by sun elevation (deg): its baked map is scaled so the brightest window-lit room has a set median at level 1 (a
+// clear day, the sun 25 degrees up or more; 1.3: a day reads bright); a dim city glow at night; DUSK without a sun position
+const skyLevel = el => Math.max(0.004, 1.3 * smoothstep(-7, 25, el) ** 1.5), DUSK = 0.05;
+const SUN_IN = 3.2; // the sun indoors, against that sky: a sun patch on the floor reads several times brighter than the rest of the room
 // what the dollhouse cuts: walls (inside faces 'plaster', outside faces 'shell') and their openings, never furniture; a home adds the materials
 // of what clads its walls (yaml style.cut: wall tiles)
 const CUT = new Set(['plaster', 'shell', 'frame', 'curtain', 'rail', 'glass']);
@@ -93,13 +100,16 @@ const cutShader = (u, cap) => s => {
  * viewer: lamps [{id, entity, position}], lights [{id, lamp, on, intensity, rgb}], views {name: {position, target}} (Overview, one per room, then the glb's),
  *   setLight(id, {on, intensity, rgb}), setPost(on), pick(x, y) -> lampId|null, roomAt(x, y) -> view name, project(pos) -> {x, y, visible}
  *   (visible: in frame and not behind a wall), flyTo({position, target}, ms), onRender(cb), dispose().  x, y are canvas pixels.
- *   rooms [{name, rect}], focus(room|null, {insets: {top, right, bottom, left} px kept clear, ms}) -> Promise (frames the room, or the whole
- *   flat, in the rest of the screen), highlight(room|null) (a soft tint on its floor), addArea({at: [x, y] cm, range: cm, look?: [x, y],
+ *   rooms [{name, rect, parent?}] (parent: the room a zone belongs to), focus(room|null, {insets: {top, right, bottom, left} px kept clear, ms})
+ *   -> Promise (frames the room with its zones, or the whole flat, in the rest of the screen), highlight(room|null, {hover}) (a soft tint on its
+ *   floors; hover: the fainter one), stop + turn(1|-1) (the viewpoint stop, a quarter turn; focus again to fly there), clay (true: every surface
+ *   grey, the light alone), addArea({at: [x, y] cm, range: cm, look?: [x, y],
  *   fov?: deg, rgb}) -> {set(active)} (a soft sector on the floor: a camera's field of view, a motion sensor's range), sunOn,
  *   placeAt(x, y) -> offset [x, y] cm|null (moves the exterior so the flat sits where the pixel hits it: picking one's flat on the block).
  *   camera {position, target} (cm). No gesture moves the camera: only focus, flyTo and intro do (ADR 8).
  *   exterior (optional) {glb?, offset: [x, y] cm (where the exterior's origin sits in the flat), floor: m above the street, rotation: deg
- *     clockwise from north of the flat's +y, lat, lon, time?: ISO string (fixed sun), street?: view}. lat/lon alone (no glb) drive the sky and night style.
+ *     clockwise from north of the flat's +y, lat, lon, time?: ISO string (fixed sun), street?: view, neighbours?: [[x, y, w, d] cm] (the units
+ *     beside the flat in its building)}. lat/lon alone (no glb) drive the sky and night style.
  *   exteriorReady: Promise<boolean> (the exterior loads after the first frame; false = none or failed), intro() -> Promise (street -> overview,
  *   any input skips it, reduced motion jumps), flying, setTime(date|null), sun {elevation, azimuth},
  *   quality {post, dpr} + onQuality(cb) (steps down by itself when fps < 30 for 2 s; adaptive = false stops that), fps, bench(ms) -> {fps, frames}.
@@ -143,11 +153,13 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   });
   const cutU = {uCutBox: {value: new THREE.Vector4()}, uCutDir: {value: new THREE.Vector2()}, uCutY: {value: 1e3}, uTop: {value: 1e3}, uCap: {value: new THREE.Color()}};
   let flat = null; // the flat's box (m), once loaded
+  const nbs = new THREE.Group(); // the neighbouring units, as high as the section
   const draw = () => {
     if (flat) { // the section follows the camera
       const d = ctl.target.clone().sub(cam.position);
       cutU.uCutDir.value.set(d.x, d.z).normalize();
       cutU.uCutY.value = cutHeight(cam.position.y, flat.min.y, flat.max.y);
+      for (const n of nbs.children) n.scale.y = Math.max(0.01, Math.min(flat.max.y, cutU.uCutY.value) - flat.min.y);
     }
     // the composer turned the renderer's autoClear off: without this clear, a second draw in the same frame (a camera move, a resize) kept
     // the first one's depth, and most of the flat failed the depth test and vanished (the owner's recording, the old visual refs)
@@ -171,7 +183,8 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   if (!m) throw new Error('This glb has no madori light maps (asset.extras.madori): it was not built by the bake, or by an older one.');
   const cuts = new Set([...CUT, ...(m.cut ?? [])]);
   const nTex = gltf.parser.json.textures?.length || 0;
-  for (const [what, t] of [['base', m.base], ['daylight', m.daylight], ['env', m.env], ...Object.entries(m.lamps).map(([id, l]) => ['lamp ' + id, l])]) {
+  if (m.base) throw new Error('This glb was baked by an older Madori (its daylight came through the walls): bake it again with this version.');
+  for (const [what, t] of [['daylight', m.daylight], ['env', m.env], ...Object.entries(m.lamps).map(([id, l]) => ['lamp ' + id, l])]) {
     if (!(t?.texture >= 0 && t.texture < nTex)) throw new Error(`The glb lacks the ${what} light map (texture ${t?.texture} of ${nTex}).`);
   }
   // 8-bit sRGB images hold linear light; no mipmaps, so lightmap islands do not bleed into each other
@@ -183,24 +196,40 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     im.close?.();
     return t;
   };
-  const tex = async i => {
+  const opts = {colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter};
+  const tex = async (i, full) => { // full size on phones too for the light maps (ADR 9): only the reflection probe is halved there
     const t = await gltf.parser.getDependency('texture', i);
-    return Object.assign(low ? half(t) : t, {colorSpace: THREE.SRGBColorSpace, generateMipmaps: false, minFilter: THREE.LinearFilter});
+    return Object.assign(low && !full ? half(t) : t, opts);
   };
-  // rows: base (ambient), daylight, then one per lamp; k = uniform suffix
-  const rows = [{k: 'B', id: 'ambient', ...m.base}, {k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, ...l}))];
+  // the lamps' maps are grey: three of them share one texture, one per channel, so phones keep them at full size (a third of the memory)
+  const pack = async ids => {
+    const ims = await Promise.all(ids.map(i => gltf.parser.getDependency('texture', i).then(t => t.image)));
+    const c = Object.assign(document.createElement('canvas'), {width: ims[0].width, height: ims[0].height}), g = c.getContext('2d', {willReadFrequently: true});
+    const out = new Uint8Array(c.width * c.height * 4).fill(255);
+    ims.forEach((im, ch) => {
+      g.drawImage(im, 0, 0, c.width, c.height);
+      const px = g.getImageData(0, 0, c.width, c.height).data;
+      for (let i = 0; i < px.length; i += 4) out[i + ch] = px[i];
+      im.close?.();
+    });
+    return Object.assign(new THREE.DataTexture(out, c.width, c.height), opts, {magFilter: THREE.LinearFilter, needsUpdate: true});
+  };
+  // rows: the daylight (the sky through the windows), then one per lamp; k = uniform suffix; a lamp reads channel `ch` of packed texture `p`
+  const rows = [{k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, p: i / 3 | 0, ch: 'rgb'[i % 3], ...l}))];
   const lightOf = id => rows.find(w => w.id === id);
-  const uni = {uAlbedo: {value: 1}};
+  const uni = {uAlbedo: {value: 1}, uClay: {value: 0}, tD: {value: await tex(m.daylight.texture, true)}};
+  const lampRows = rows.slice(1), packs = [...new Set(lampRows.map(w => w.p))];
+  for (const p of packs) uni['tP' + p] = {value: await pack(lampRows.filter(w => w.p === p).map(w => w.texture))};
   for (const w of rows) {
-    uni['t' + w.k] = {value: await tex(w.texture)};
     uni['c' + w.k] = {value: new THREE.Vector3()};
     w.on = true; w.level = w.level ?? 1;
     w.lamp = !!w.rgb;
     w.rgb = w.rgb ? new THREE.Color().setRGB(...w.rgb) : new THREE.Color(1, 1, 1);
   }
   // MeshStandardMaterial keeps normal map, roughness and the probe; the baked sum replaces its lightmap lookup
-  const mix = rows.map(w => `c${w.k}*texture2D(t${w.k},uv).rgb`).join('+');
-  const decl = rows.map(w => `uniform sampler2D t${w.k};uniform vec3 c${w.k};`).join('') + `uniform float uAlbedo;vec3 mixLM(vec2 uv){return ${mix};}\n`;
+  const mix = ['cD*texture2D(tD,uv).rgb', ...lampRows.map(w => `c${w.k}*p${w.p}.${w.ch}`)].join('+');
+  const decl = 'uniform sampler2D tD;uniform vec3 cD;' + packs.map(p => `uniform sampler2D tP${p};`).join('') + lampRows.map(w => `uniform vec3 c${w.k};`).join('') +
+    `uniform float uAlbedo;uniform float uClay;vec3 mixLM(vec2 uv){${packs.map(p => `vec3 p${p}=texture2D(tP${p},uv).rgb;`).join('')}return ${mix};}\n`;
   THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
     .replace('texture2D( lightMap, vLightMapUv )', 'vec4( mixLM( vLightMapUv ), 1. )')
     .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''); // the probe is for reflections only
@@ -210,7 +239,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     Object.assign(s.uniforms, uni, {uPat});
     worldPos(s);
     s.fragmentShader = decl + DETAIL + s.fragmentShader.replace('#include <color_fragment>',
-      '#include <color_fragment>\ndiffuseColor.rgb *= uAlbedo;\nif (uPat > .5) diffuseColor.rgb *= detail(vW);');
+      '#include <color_fragment>\ndiffuseColor.rgb *= uAlbedo;\nif (uPat > .5) diffuseColor.rgb *= detail(vW);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.6), uClay);');
     noExteriorLights(s);
   };
   const cutPatch = cutShader(cutU, true), glassPatch = cutShader(cutU, false);
@@ -248,6 +277,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     // lit like the exterior clay, by the sky fill and the sun
     if (s.name === 'cap') {s.envMap = null; return;}
     solids.push(o);
+    o.castShadow = true; o.receiveShadow = s.name !== 'shell'; // the sun comes in through the windows only
     if (s.name === 'plaster' || s.name === 'shell') walls.expandByObject(o);
     const cut = cuts.has(s.name);
     if (cut) Object.assign(s, {side: THREE.DoubleSide, alphaToCoverage: true});
@@ -257,43 +287,65 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
       s.customProgramCacheKey = () => 'madori-shell';
       return;
     }
-    s.lightMap = uni.tB.value; s.lightMap.channel = 0;
+    s.lightMap = uni.tD.value; s.lightMap.channel = 0;
     const uPat = {value: PATTERNS[m.patterns?.[s.name]] ?? 0};
     s.onBeforeCompile = cut ? st => {patch(st, uPat); cutPatch(st);} : st => patch(st, uPat);
     s.customProgramCacheKey = () => cut ? 'madori-cut' : 'madori';
   });
   scene.add(halo);
+  for (const [id, l] of Object.entries(m.lamps)) if (l.at && !lamps.some(q => q.id === id)) lamps.push({id, entity: l.entity, position: l.at}); // a bar light is no glTF light
   flat = walls.isEmpty() ? new THREE.Box3().setFromObject(gltf.scene) : walls; // the walls: a prop may stick out (the cut and the plinth follow the walls)
   cutU.uTop.value = flat.max.y - 0.005;
   cutU.uCutBox.value.set(flat.min.x + 0.2, flat.min.z + 0.2, flat.max.x - 0.2, flat.max.z - 0.2);
   scene.add(gltf.scene);
 
-  // dollhouse views: the overview looks along the yaml camera, from camera.elevation degrees up (default 55), then one view per room,
-  // then the yaml's own views
-  const look = [m.camera.look[0] - m.camera.at[0], m.camera.look[1] - m.camera.at[1]], el = m.camera.elevation ?? 55;
-  // a room (or the flat) is framed by its floor and the first 1.2 m of its walls: what the cut leaves from above
-  const rooms = (m.rooms ?? []).map(({name, rect}) => ({name, rect}));
+  // dollhouse views: the overview looks along the yaml camera turned by the current stop (four stops a quarter turn apart: a swipe or the turn
+  // control goes to the next), from camera.elevation degrees up (default 55); then one view per room, then the yaml's own views
+  const look0 = [m.camera.look[0] - m.camera.at[0], m.camera.look[1] - m.camera.at[1]], el = m.camera.elevation ?? 55;
+  let stop = 0, look = look0;
+  // a room (or the flat) is framed by its floor and the first 1.2 m of its walls: what the cut leaves from above. A rect with `parent` is a zone
+  // of that room (home -> rooms -> zones -> devices): the room is the box of its own rect and its zones'
+  const rooms = (m.rooms ?? []).map(({name, rect, in: parent}) => ({name, rect, ...(parent ? {parent} : {})}));
+  const rectsOf = name => rooms.filter(rm => rm.name === name || rm.parent === name).map(rm => rm.rect);
+  const boxOf = rs => {
+    const x0 = Math.min(...rs.map(q => q[0])), y0 = Math.min(...rs.map(q => q[1]));
+    return [x0, y0, Math.max(...rs.map(q => q[0] + q[2])) - x0, Math.max(...rs.map(q => q[1] + q[3])) - y0];
+  };
   const flatRect = [flat.min.x * 100, -flat.max.z * 100, (flat.max.x - flat.min.x) * 100, (flat.max.z - flat.min.z) * 100];
   const fit = (rect, {top = 0, right = 0, bottom = 0, left = 0} = {}) => {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight, [x, y, rw, rd] = rect, z = flat.min.y * 100, pts = [];
     for (const px of [x, x + rw]) for (const py of [y, y + rd]) for (const pz of [z, z + 120]) pts.push([px, py, pz]);
     return frame(pts, look, {el, fov: cam.fov, aspect: w / h, region: [-1 + 2 * left / w, -1 + 2 * bottom / h, 1 - 2 * right / w, 1 - 2 * top / h]});
   };
-  const views = {Overview: fit(flatRect), ...Object.fromEntries(rooms.map(rm => [rm.name, fit(rm.rect)])), ...m.views};
+  const views = {...m.views};
+  const frameAll = () => Object.assign(views, {Overview: fit(flatRect)}, Object.fromEntries(rooms.map(rm => [rm.name, fit(boxOf(rectsOf(rm.name)))])));
+  frameAll();
   const set = ({position, target}) => {cam.position.copy(toThree(position)); ctl.target.copy(toThree(target)); ctl.update();};
   set(views.Overview);
-  // the selected room: a soft light tint on its floor
-  const tintMat = new THREE.MeshBasicMaterial({color: '#fff', transparent: true, opacity: 0.16, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4});
-  const floorTint = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), tintMat);
-  floorTint.visible = false; floorTint.renderOrder = 1;
-  floorTint.userData.treatAsOpaque = true; // N8AO: a flat tint on the floor, not a transparent layer to blend (that path smears the frame)
-  scene.add(floorTint);
+  // the selected room: a soft light tint on its floors; the room under the pointer (hover, press): a fainter one
+  const tintGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  const tinter = opacity => {
+    const mat = new THREE.MeshBasicMaterial({color: '#fff', transparent: true, opacity, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4});
+    const g = new THREE.Group();
+    scene.add(g);
+    return rs => {
+      g.clear();
+      for (const [x, y, w, d] of rs) {
+        const t = new THREE.Mesh(tintGeo, mat);
+        t.renderOrder = 1; t.userData.treatAsOpaque = true; // N8AO: a flat tint on the floor, not a transparent layer to blend (that path smears the frame)
+        t.scale.set(w / 100, 1, d / 100); t.position.copy(toThree([x + w / 2, y + d / 2, flat.min.y * 100 + 1]));
+        g.add(t);
+      }
+      draw();
+    };
+  };
+  const tintSel = tinter(0.16), tintHover = tinter(0.08);
   // device areas: a soft sector on the floor, brightest at the device (the halo texture, centred on the sector's apex)
   const areas = new THREE.Group();
   scene.add(areas);
 
   const sunOn = exterior?.lat != null && exterior?.lon != null; // the sun drives the daylight map, the sky and the night style; without it, dusk
-  let md = mood(0), dayMul = 1;
+  let md = mood(0), skyK = DUSK;
 
   const apply = () => {
     const tint = (k, i) => new THREE.Color(k.dusk[i]).lerp(new THREE.Color(k.day[i]), md.day).lerp(new THREE.Color(k.night[i]), md.night);
@@ -304,7 +356,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     cutU.uCap.value.setRGB(...CAP.dusk).lerp(new THREE.Color(...CAP.day), md.day).lerp(new THREE.Color(...CAP.night), md.night);
     uni.uAlbedo.value = 1 - 0.45 * md.night;
     for (const w of rows) {
-      const on = (w.on ? w.level : 0) * (sunOn && w.id === 'daylight' ? dayMul * NOON : 1) * (w.id === 'ambient' ? (1 - 0.7 * md.night) * (sunOn ? 1 + 20 * dayMul : 1) : 1); // by day the sky fills the rooms without a window too
+      const on = (w.on ? w.level : 0) * (w.id === 'daylight' ? skyK : 1); // the daylight comes in through the windows only: a room no window sees stays dark
       // whites keep LAMP_TINT of their colour; a real colour (red, blue: saturated) keeps nearly all of it, so it reads as that colour
       const hi = Math.max(w.rgb.r, w.rgb.g, w.rgb.b, 1e-3), sat = 1 - Math.min(w.rgb.r, w.rgb.g, w.rgb.b) / hi;
       const c = new THREE.Color(1, 1, 1).lerp(w.rgb, LAMP_TINT + 0.4 * smoothstep(0.85, 1, sat));
@@ -316,8 +368,9 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     draw();
   };
   // exterior: a glb in metres (+X east, +Y up, north = -Z, origin at its lat/lon). Placed so its origin sits at `offset` in the flat, `floor` m below the
-  // flat's floor, turned by `rotation`. Lit by one directional light and a sky fill, no cast shadows (a quiet massing: no shadow bands across the
-  // roofs); the interior ignores both (the outside of the walls, 'shell', and the plinth take them).
+  // flat's floor, turned by `rotation`. Lit by the sun and a sky fill. The sun is the one shadow map (ADR 9): cast by the flat itself (so it only
+  // comes in through the windows), by the buildings around at their real height and by the trees (layer 1: they cast, nobody sees them), and
+  // received by the flat only (the clay massing stays quiet). The interior ignores the sky fill (the outside of the walls, 'shell', takes it).
   const rot = THREE.MathUtils.degToRad(exterior?.rotation ?? 0);
   const origin = exterior ? toThree([...(exterior.offset ?? [0, 0]), -(exterior.floor ?? 0) * 100]) : null;
   const sun = {elevation: 45, azimuth: 180};
@@ -330,9 +383,29 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   };
   fill(smoothstep(-4, 18, 0), 0);
   scene.add(sky);
+  const mid = flat.getCenter(new THREE.Vector3()), reach = Math.hypot(flat.max.x - flat.min.x, flat.max.z - flat.min.z) / 2 + 0.5;
   if (exterior) {
     scene.add(sunLight, sunLight.target);
-    sunLight.target.position.copy(origin);
+    sunLight.target.position.copy(mid);
+  }
+  if (sunOn) { // drawn again only when the sun or the exterior moves
+    Object.assign(r.shadowMap, {enabled: true, type: THREE.PCFSoftShadowMap, autoUpdate: false});
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.setScalar(low ? 1024 : 2048);
+    Object.assign(sunLight.shadow.camera, {left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 400}).updateProjectionMatrix();
+    sunLight.shadow.camera.layers.enable(1);
+    Object.assign(sunLight.shadow, {bias: -0.0004, normalBias: 0.02});
+  }
+  const H = flat.max.y - flat.min.y, casters = new THREE.Group();
+  scene.add(casters, nbs);
+  // the units next to the flat in its building (exterior.neighbours: [x, y, w, d] cm, plan axes): closed clay volumes at the flat's level, so the
+  // building reads as continuous; seen as high as the cut walls (they follow the section), full height for the sun
+  const clayMat = new THREE.MeshStandardMaterial({color: '#e9e5df', roughness: 1}), unit = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
+  for (const [x, y, w, d] of exterior?.neighbours ?? []) {
+    const n = new THREE.Mesh(unit, clayMat);
+    n.scale.set(w / 100, H, d / 100); n.position.copy(toThree([x + w / 2, y + d / 2, flat.min.y * 100]));
+    const c = n.clone(); c.layers.set(1); c.castShadow = true;
+    nbs.add(n); casters.add(c);
   }
   // the building under the flat until the exterior glb (its real building) replaces it: the flat's footprint down to the street (`floor` m),
   // or a 40 cm slab without one, fading into the horizon colour towards the bottom
@@ -350,19 +423,20 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     if (!sunOn) return;
     const p = sunPosition(clock ?? new Date(), exterior.lat, exterior.lon), el = p.elevation, day = smoothstep(-4, 18, el), warm = smoothstep(2, 30, el);
     Object.assign(sun, {elevation: el, azimuth: p.azimuth});
-    dayMul = smoothstep(-4, 10, el); md = mood(el); // indoors the day comes up fast: a 5 degree morning sun already lights the rooms
-    lightOf('daylight').rgb.setRGB(1, 0.72 + 0.28 * warm, 0.5 + 0.5 * warm); // a low sun comes in golden: morning and late afternoon
+    skyK = skyLevel(el); md = mood(el);
+    lightOf('daylight').rgb.setRGB(1, 0.9 + 0.1 * warm, 0.78 + 0.22 * warm); // the sky light, warmer with a low sun: morning and late afternoon
     fill(day, md.night);
-    if (origin) {
-      sunLight.position.copy(origin).addScaledVector(new THREE.Vector3(...p.dir).applyAxisAngle(UP, rot), 250);
-      sunLight.intensity = 6 * EXPO * smoothstep(0, 12, el);
-      sunLight.color.setRGB(1, 0.6 + 0.36 * warm, 0.35 + 0.57 * warm);
-    }
+    sunLight.position.copy(mid).addScaledVector(new THREE.Vector3(...p.dir).applyAxisAngle(UP, rot), 150);
+    sunLight.intensity = 6 * EXPO * smoothstep(0, 12, el);
+    sunLight.color.setRGB(1, 0.6 + 0.36 * warm, 0.35 + 0.57 * warm);
+    SUN_UNI.uSun.value = SUN_IN;
+    r.shadowMap.needsUpdate = true;
     apply();
   };
   let extLoaded = false, ext = null;
   // the flat stands on its own building as on a plinth: every building within CLEAR m of the flat is lowered, whole, to the flat's floor (its
-  // own building, and the neighbours that would hide it). Whole closed volumes: no section to paint, nothing left floating at any angle.
+  // own building, and the neighbours that would hide it). Whole closed volumes: no section to paint, nothing left floating at any angle. Their
+  // shadow casters keep the real heights, but for the flat's own building.
   const CLEAR = 20, blocks = [];
   const pieces = geo => { // the vertex lists of the connected pieces of a mesh (one per building): joined by triangles and by position
     const p = geo.attributes.position, n = p.count, up = Int32Array.from({length: n}, (_, i) => i), seen = new Map(), out = new Map();
@@ -377,41 +451,48 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     for (let i = 0; i < n; i++) {const r = find(i); out.has(r) ? out.get(r).push(i) : out.set(r, [i]);}
     return [...out.values()];
   };
+  const lower = (mesh, orig, parts, near) => { // every piece within `near` m of the flat comes down, whole, to the flat's floor
+    const pos = mesh.geometry.attributes.position, M = mesh.matrixWorld, inv = M.clone().invert(), lo = flat.min.y - 0.05, v = new THREE.Vector3();
+    pos.array.set(orig);
+    for (const idx of parts) {
+      const b = new THREE.Box3();
+      for (const i of idx) b.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(M));
+      const dx = Math.max(flat.min.x - b.max.x, b.min.x - flat.max.x, 0), dz = Math.max(flat.min.z - b.max.z, b.min.z - flat.max.z, 0);
+      if (Math.hypot(dx, dz) > near || b.max.y <= lo) continue;
+      for (const i of idx) {v.fromBufferAttribute(pos, i).applyMatrix4(M); v.y = Math.min(v.y, lo); v.applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z);}
+    }
+    pos.needsUpdate = true;
+    mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere();
+  };
   const settle = () => { // (again after placeAt moved the exterior)
     ext.updateMatrixWorld(true);
-    const lo = flat.min.y - 0.05, v = new THREE.Vector3();
-    for (const {mesh, orig, parts} of blocks) {
-      const pos = mesh.geometry.attributes.position, M = mesh.matrixWorld, inv = M.clone().invert();
-      pos.array.set(orig);
-      for (const idx of parts) {
-        const b = new THREE.Box3();
-        for (const i of idx) b.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(M));
-        const dx = Math.max(flat.min.x - b.max.x, b.min.x - flat.max.x, 0), dz = Math.max(flat.min.z - b.max.z, b.min.z - flat.max.z, 0);
-        if (Math.hypot(dx, dz) > CLEAR || b.max.y <= lo) continue;
-        for (const i of idx) {v.fromBufferAttribute(pos, i).applyMatrix4(M); v.y = Math.min(v.y, lo); v.applyMatrix4(inv); pos.setXYZ(i, v.x, v.y, v.z);}
-      }
-      pos.needsUpdate = true;
-      mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere();
-    }
+    for (const {mesh, caster, orig, parts} of blocks) {lower(mesh, orig, parts, CLEAR); lower(caster, orig, parts, 0.3);}
+    r.shadowMap.needsUpdate = true;
   };
   const loadExterior = async () => {
     if (!exterior?.glb) return false;
     try {
       const g = await new GLTFLoader().loadAsync(exterior.glb);
       // quiet context: the surroundings melt into the horizon colour a few metres past the flat
-      const mid = flat.getCenter(new THREE.Vector3()), fade = Math.hypot(flat.max.x - flat.min.x, flat.max.z - flat.min.z) / 2;
+      const fade = Math.hypot(flat.max.x - flat.min.x, flat.max.z - flat.min.z) / 2;
       const melt = s => {
         worldPos(s);
         s.fragmentShader = s.fragmentShader.replace('#include <fog_fragment>', `#include <fog_fragment>
 gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFixed(1)}, ${(fade + 28).toFixed(1)}, length(vW.xz - vec2(${mid.x.toFixed(2)}, ${mid.z.toFixed(2)}))));`);
       };
-      // metalness 0: a glb mesh without a material is metallic by the glTF default, black without an env map. No trees: a quiet massing.
+      // metalness 0: a glb mesh without a material is metallic by the glTF default, black without an env map. The trees are not drawn (a quiet
+      // massing) but cast their shadow
+      const add = [];
       g.scene.traverse(o => {
         if (!o.isMesh) return;
-        if (o.material.name === 'tree') {o.visible = false; return;}
+        if (o.material.name === 'tree') {o.layers.set(1); o.castShadow = true; return;}
         Object.assign(o.material, {metalness: 0, onBeforeCompile: melt});
-        if (o.material.name === 'clay') blocks.push({mesh: o, orig: o.geometry.attributes.position.array.slice(), parts: pieces(o.geometry)});
+        if (o.material.name !== 'clay') return;
+        const caster = Object.assign(o.clone(), {geometry: o.geometry.clone(), castShadow: true});
+        caster.layers.set(1); add.push([o.parent, caster]);
+        blocks.push({mesh: o, caster, orig: o.geometry.attributes.position.array.slice(), parts: pieces(o.geometry)});
       });
+      for (const [parent, c] of add) parent.add(c);
       g.scene.position.copy(origin); g.scene.rotation.y = rot;
       ext = g.scene;
       scene.remove(plinth);
@@ -464,9 +545,16 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     endFlight = () => {cancelAnimationFrame(raf); endFlight = () => {}; ok();};
     step(s);
   });
+  // the camera swings around its target (turning by angle, distance and height, the short way round), so a quarter turn between two stops
+  // stays above the flat instead of cutting across it
   const flyTo = ({position, target}, ms = 800) => {
-    const p0 = cam.position.clone(), t0 = ctl.target.clone(), p1 = toThree(position), t1 = toThree(target);
-    return go(e => {cam.position.lerpVectors(p0, p1, e); ctl.target.lerpVectors(t0, t1, e);}, ms);
+    const t0 = ctl.target.clone(), t1 = toThree(target), s0 = new THREE.Spherical().setFromVector3(cam.position.clone().sub(t0));
+    const s1 = new THREE.Spherical().setFromVector3(toThree(position).sub(t1)), sp = new THREE.Spherical();
+    const turn = s1.theta - s0.theta - Math.round((s1.theta - s0.theta) / (2 * Math.PI)) * 2 * Math.PI;
+    return go(e => {
+      ctl.target.lerpVectors(t0, t1, e);
+      cam.position.setFromSpherical(sp.set(s0.radius + (s1.radius - s0.radius) * e, s0.phi + (s1.phi - s0.phi) * e, s0.theta + turn * e)).add(ctl.target);
+    }, ms);
   };
   const street = exterior && (exterior.street ?? {position: [...(exterior.offset ?? [0, 0]), -(exterior.floor ?? 0) * 100 + 170], target: views.Overview.target});
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -486,18 +574,17 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     lamps, views, rooms, sunOn,
     lights: rows,
     focus(name, {insets, ms = 800} = {}) {
-      const r = room(name)?.rect, v = fit(r ? [r[0] - 60, r[1] - 60, r[2] + 120, r[3] + 120] : flatRect, insets); // a room with a little of what is around it
+      const r = room(name) && boxOf(rectsOf(name)), v = fit(r ? [r[0] - 30, r[1] - 30, r[2] + 60, r[3] + 60] : flatRect, insets); // a room with a little of what is around it
       return flyTo(v, ms);
     },
-    highlight(name) {
-      const rm = room(name);
-      floorTint.visible = !!rm;
-      if (rm) {
-        const [x, y, w, d] = rm.rect;
-        floorTint.scale.set(w / 100, 1, d / 100);
-        floorTint.position.copy(toThree([x + w / 2, y + d / 2, flat.min.y * 100 + 1]));
-      }
-      draw();
+    highlight(name, {hover = false} = {}) {(hover ? tintHover : tintSel)(room(name) ? rectsOf(name) : []);}, // a room's floors, with its zones
+    get stop() {return stop;},
+    turn(d) { // to the next viewpoint stop (d = 1 or -1); the caller frames again (focus) to fly there
+      stop = (stop + d + 4) % 4;
+      const a = stop * Math.PI / 2;
+      look = [look0[0] * Math.cos(a) - look0[1] * Math.sin(a), look0[0] * Math.sin(a) + look0[1] * Math.cos(a)];
+      frameAll();
+      return stop;
     },
     addArea({at, range = 300, look, fov = 360, rgb = [1, 1, 1]}) {
       const a = look ? Math.atan2(look[1] - at[1], look[0] - at[0]) : 0, f = Math.min(fov, 360) * Math.PI / 180;
@@ -516,10 +603,12 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       if (!hit) return null;
       const c = flat.getCenter(new THREE.Vector3());
       ext.position.x += c.x - hit.point.x; ext.position.z += c.z - hit.point.z;
-      origin.copy(ext.position); sunLight.target.position.copy(origin); settle(); updateSun();
+      origin.copy(ext.position); settle(); updateSun();
       const o = fromThree(ext.position);
       return [Math.round(o[0] * 10) / 10, Math.round(o[1] * 10) / 10];
     },
+    get clay() {return uni.uClay.value > 0;}, // a light check: every surface the same grey, so a picture shows the light alone
+    set clay(v) {uni.uClay.value = v ? 1 : 0; draw();},
     get post() {return post;},
     setPost(on) {post = on; draw();},
     setLight(id, {on, intensity, rgb} = {}) {

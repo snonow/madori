@@ -75,6 +75,17 @@ export function roomOf([x, y], rooms) {
   return rooms.reduce((best, r) => (!best || d(r) < d(best) ? r : best), null)?.name ?? null;
 }
 
+/**
+ * The hierarchy (home -> rooms -> zones -> devices; the one floor of a flat is skipped): a rect with `parent` is a zone of that room.
+ * topRoom: the room a rect belongs to. within: rect `name` is `area` or one of its zones. crumbs: the path to a rect, [room] or [room, zone].
+ */
+export const topRoom = (name, rooms) => rooms.find((r) => r.name === name)?.parent ?? name;
+export const within = (name, area, rooms) => name === area || rooms.find((r) => r.name === name)?.parent === area;
+export const crumbs = (name, rooms) => (topRoom(name, rooms) === name ? [name] : [topRoom(name, rooms), name]);
+export const zonesOf = (name, rooms) => rooms.filter((r) => r.parent === name).map((r) => r.name);
+/** A tap on rect `hit` while `current` is selected: inside the selected room it picks that zone (or the room again), elsewhere the whole room. */
+export const tapRoom = (hit, current, rooms) => (current && within(hit, topRoom(current, rooms), rooms) ? hit : topRoom(hit, rooms));
+
 /** A group of lights as one: on when any is on, brightness = mean of the lit ones, how many answer at all. */
 export function groupModel(effects) {
   const live = effects.filter((fx) => fx && fx.available !== false), lit = live.filter((fx) => fx.on);
@@ -98,12 +109,14 @@ const STRINGS = {
     colour: 'Colour', hues: ['Red', 'Amber', 'Yellow', 'Green', 'Blue', 'Violet', 'Pink'], allOff: 'All off', time: 'Time of day', now: 'Back to now', close: 'Close', loading: 'Loading your home…', unavailable: 'Unavailable right now',
     offline: 'Home Assistant is unreachable. Showing the last known state.', noReply: (n) => `${n} light${n > 1 ? 's' : ''} did not respond.`, retry: 'Try again',
     camera: 'Camera', live: 'Live', still: 'Still image', streamError: 'The camera stream did not load.', motion: 'Motion', clear: 'Clear', startError: "Couldn't start the 3D view",
-    empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:' },
+    empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:',
+    home: 'Home', turn: 'Turn the view', fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
   fr: { lights: (n, lit) => `${n} lumière${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} allumée${lit > 1 ? 's' : ''}` : ''}`, on: 'Allumé', off: 'Éteint', brightness: 'Luminosité',
     white: 'Blanc chaud ↔ froid', colour: 'Couleur', hues: ['Rouge', 'Ambre', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose'], allOff: 'Tout éteindre', time: 'Heure du jour', now: 'Revenir à maintenant', close: 'Fermer',
     loading: 'Chargement du logement…', unavailable: 'Indisponible pour le moment', offline: 'Home Assistant est injoignable. Dernier état connu affiché.',
     noReply: (n) => `${n} lumière${n > 1 ? 's n’ont' : ' n’a'} pas répondu.`, retry: 'Réessayer', camera: 'Caméra', live: 'Direct', still: 'Image fixe',
     streamError: 'Le flux de la caméra ne s’est pas chargé.', motion: 'Mouvement', clear: 'Calme', startError: 'La vue 3D n’a pas pu démarrer',
-    empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :' },
+    empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :',
+    home: 'Maison', turn: 'Tourner la vue', fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
 };
 export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;

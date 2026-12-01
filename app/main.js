@@ -36,10 +36,10 @@ function mount(config, source, assetUrl) {
 // and you press Connect. The address is remembered only after the login worked, and a remembered one connects at once.
 const stored = localStorage.getItem('madori.hass'), fromUrl = q.get('hass'), callback = q.has('auth_callback');
 if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // the public lab: no Home Assistant address given, so the sample flat
-  // the sample flat (examples/sample-flat.yaml): four lamps, a camera (its stream is the poster, a still) and a motion sensor that comes and goes
+  // the sample flat (examples/sample-flat.yaml): five lamps, a camera (its stream is the poster, a still) and a motion sensor that comes and goes
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
   const poster = document.getElementById('poster')?.src; // painted by the html before any script runs
-  const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90) };
+  const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90), 'light.example_bath_ceiling': { state: 'off', attributes: {} } };
   const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } } });
   let moving = true; // a fixed ?time= is a fixed picture (the visual test): the sensor stays on
   if (!q.has('time')) setInterval(() => mock.set('binary_sensor.example_bedroom_motion', (moving = !moving) ? 'on' : 'off'), 6000);
@@ -48,8 +48,9 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // 
   mount({
     glb: samePath(q.get('glb'), './sample-flat.glb'),
     poster,
-    // the sample flat sits on the 4th floor of a building facing Place Bellecour, Lyon (exterior.glb, open data): its window wall (y = 0) faces south
-    exterior: { glb: q.has('noext') ? undefined : samePath(q.get('ext'), './exterior.glb'), offset: [-600, -8320], floor: 12, rotation: 0, attribution: '© OpenStreetMap contributors (ODbL) · IGN data, Licence Ouverte Etalab 2.0', lat: 45.7578, lon: 4.832, time: q.get('time') ?? undefined },
+    // the sample flat sits on the 4th floor of a building facing Place Bellecour, Lyon (exterior.glb, open data): its window wall (y = 0) faces south;
+    // a flat on each side of it in the same building (neighbours)
+    exterior: { glb: q.has('noext') ? undefined : samePath(q.get('ext'), './exterior.glb'), offset: [-600, -8320], floor: 12, rotation: 0, neighbours: [[-505, -5, 500, 560], [655, -5, 500, 560]], attribution: '© OpenStreetMap contributors (ODbL) · IGN data, Licence Ouverte Etalab 2.0', lat: 45.7578, lon: 4.832, time: q.get('time') ?? undefined },
     quality: { low: q.has('low') ? q.get('low') === '1' : undefined, post: q.has('post') ? q.get('post') === '1' : undefined, pixelRatio: +q.get('dpr') || undefined },
     bindings: {
       ...Object.fromEntries(Object.keys(lamps).map((id) => [id, named(id)])),

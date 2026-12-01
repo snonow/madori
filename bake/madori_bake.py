@@ -20,9 +20,11 @@ Optional yaml keys for real homes (all default to the old behaviour):
   presets     name: [sRGB hex, roughness, metallic?] materials of your own (style.palette sets the colour only)
   style.cut   material names the dollhouse cuts with the walls (what clads them: wall tiles)
   finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name (a preset: its real finish)
-  exposure    multiplier on the automatic exposure (the all-on median is capped so a bright flat is not blown out)
+  exposure    multiplier on the lamps' automatic exposure (the all-on median is capped so a bright flat is not blown out)
+  rooms[]     in: the id of the room this rect is a zone of (home -> rooms -> zones -> devices; the viewer groups them)
 Output glb: flat materials (colour, roughness), one light map UV (TEXCOORD_0), named lamp/fixture nodes, and the light
-maps and the reflection probe as embedded WebP images indexed in asset.extras.madori.
+maps (the daylight in colour, one grey map per lamp) and the reflection probe as embedded WebP images indexed in asset.extras.madori.
+The daylight is the sky through the windows only; the sun is not baked (the viewer draws it live, with shadows).
 """
 import json
 import os
@@ -33,15 +35,19 @@ try:
 except ImportError:
     bpy = None
 
-# lightmap px, Cycles samples, weak sky of the base map, default daylight level, sun strength, sky colour
-# (MADORI_SIZE / MADORI_SAMPLES shrink a bake for quick layout checks.) Default look: an early evening, dusk sky, lamps on.
-SIZE, SAMPLES = int(os.environ.get("MADORI_SIZE", 2048)), int(os.environ.get("MADORI_SAMPLES", 128))
-BASE_SKY, DAY, SUN, SKY = 0.05, 0.12, 3, (0.5, 0.6, 0.9)
-EXPOSURE, MAX_MEDIAN = 2.6, 0.45  # radiance -> display, calibrated on examples/sample-flat.yaml (four 800 lm lamps); brightest median allowed
-SKY_EXPOSURE = 0.81  # the sky's light (daylight, base) is absolute: a noon is as bright with many lamps as with few (the sample's exposure)
-DAY_MEDIAN = 0.017   # ... and lifted (up to 6 times) until the daylight's median texel is the sample's: a flat lit by one small window still reads
-                     # as a bright day, not a dark one
+# lightmap px, Cycles samples (MADORI_SIZE / MADORI_SAMPLES shrink a bake for quick layout checks), sky colour, the sky's level in the
+# reference render and the probe (a dusk)
+SIZE, SAMPLES = int(os.environ.get("MADORI_SIZE", 2048)), int(os.environ.get("MADORI_SAMPLES", 512))
+SKY, DUSK = (0.5, 0.6, 0.9), 0.02
+EXPOSURE, MAX_MEDIAN = 2.6, 0.6  # radiance -> display, calibrated on examples/sample-flat.yaml (four 800 lm lamps); brightest median allowed
+                                 # (of the texels the viewer shows: the outside of the walls and the ceiling hardly count since DENSITY)
+ROOM_DAY = 0.5  # the daylight map is scaled so that the floor of the brightest window-lit room has this median (level 1, a clear noon): one
+                # exposure for the whole flat, so a room no window sees stays dark (ADR 9)
 WATTS_800 = 200  # Blender watts of an 800 lm lamp
+# light map island scale before packing: furniture is seen close and has small shadows, big walls and floors are smooth, what the viewer
+# never shows from its bake (the outside of the walls, faces against a wall, the ceiling seen from above) gets almost nothing
+DENSITY = {"shell": 0.12, "cap": 0.12, "ceiling": 0.2, "plaster": 0.9, "trim": 1, "frame": 1}
+FURNITURE_DENSITY = 1.6
 LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
 
 
@@ -126,7 +132,7 @@ def drive():
             "models": {f["model"]: fetch_model(f["model"]) for f in cfg.get("furniture", []) if f.get("model") in models}}
     (out / "scene.json").write_text(json.dumps(cfg))
     subprocess.run(["blender", "-b", "-P", __file__, "--", str(out / "scene.json"), str(out)], check=True)
-    pack(out, cfg["name"], ["base", "daylight", *[l["id"] for l in cfg["lamps"]], "env"])
+    pack(out, cfg["name"], ["daylight", *[l["id"] for l in cfg["lamps"]], "env"])
 
 
 def pack(out, name, maps):
@@ -153,7 +159,7 @@ def pack(out, name, maps):
     binc += b"\0" * (-len(binc) % 4)
     j["buffers"][0]["byteLength"] = len(binc)
     ex = json.loads((out / "extras.json").read_text())
-    for d in [ex["madori"]["base"], ex["madori"]["daylight"], ex["madori"]["env"], *ex["madori"]["lamps"].values()]:
+    for d in [ex["madori"]["daylight"], ex["madori"]["env"], *ex["madori"]["lamps"].values()]:
         d["texture"] = tex_of[d["texture"]]
     j["asset"]["extras"] = ex
     js = json.dumps(j, separators=(",", ":")).encode()
@@ -168,6 +174,7 @@ def build():
     import time
     from pathlib import Path
     import bmesh
+    from bpy_extras import bmesh_utils
     import numpy as np
     from mathutils import Matrix, Vector
 
@@ -263,7 +270,7 @@ def build():
 
     holes = [dict(o, sill=o.get("sill", 0), door=True) for o in cfg.get("doors", [])] + \
             [dict(o, sill=o.get("sill", 90), door=False) for o in cfg.get("windows", [])]
-    glass, air = [], []  # air: the openings (cm boxes x0, y0, z0, x1, y1, z1)
+    glass, air, skies = [], [], []  # air: the openings (cm boxes x0, y0, z0, x1, y1, z1); skies: the outer windows (sky panels)
     for ax, ay, bx, by, *tw in cfg["walls"]:  # optional 5th item: this wall's thickness (cm)
         T = tw[0] if tw else T0
         horiz = ay == by
@@ -331,6 +338,8 @@ def build():
                     along(c - 1.5, c + 1.5, e0, e1, h["sill"], top, "frame", 0.15)
                 along(lo + 2, hi - 2, e0, e1, h["sill"] + 0.62 * h["h"], h["sill"] + 0.62 * h["h"] + 3, "frame", 0.15)
                 glass.append((horiz, p, lo + 3, hi - 3, h["sill"] + 4, top - 4))
+                if len(sides) == 1:  # an outer wall: the sky is on the other side
+                    skies.append((horiz, p - sides[0] * (T / 2 + 3), -sides[0], c, h["w"], h["sill"] + h["h"] / 2, h["h"]))
                 for s in sides:
                     e0, e1 = face(s, 0, 6)
                     along(lo - 5, hi + 5, e0, e1, h["sill"] - 1, h["sill"] + 2.5, "frame", 0.4)
@@ -622,15 +631,23 @@ def build():
         o["id"], o["entity"] = l["id"], l.get("entity", "")
         sc.collection.objects.link(o)
         lights[l["id"]] = d
-    sun = bpy.data.lights.new("sun", "SUN")
-    sun.angle, sun.energy = 0.05, 0
-    so = bpy.data.objects.new("sun", sun)
-    # in through the first window, 35 degrees up, turned 20 degrees: the outside of its wall is the side with no room
-    w0 = (cfg.get("windows") or [{"at": (0, min(ys))}])[0]["at"]
-    side = min(((0, -1), (0, 1), (-1, 0), (1, 0)), key=lambda o: abs(w0[0] - (min(xs) if o[0] < 0 else max(xs))) if o[0]
-               else abs(w0[1] - (min(ys) if o[1] < 0 else max(ys))))
-    so.rotation_euler = (Matrix.Rotation(math.radians(20), 3, "Z") @ Vector((-side[0] * 0.819, -side[1] * 0.819, -0.574))).to_track_quat("-Z", "Y").to_euler()
-    sc.collection.objects.link(so)
+    # daylight comes in through the windows only (ADR 9): the world is black and each outer window has a sky panel outside it, a
+    # Lambertian area light of the opening's size facing in (radiance 1 per unit of `strength`: the old sky of strength 1). Leaks in the
+    # shell (a floor gap, a wall end) let nothing in, and a room no window sees gets only what bounces to it. The sun is the viewer's
+    # (a live shadowed light, so its patch follows the time).
+    sky_lights = []
+    for i, (horiz, e, sgn, c, w, zc, h) in enumerate(skies):
+        d = bpy.data.lights.new(f"sky_{i}", "AREA")
+        d.shape, d.size, d.size_y, d.color = "RECTANGLE", w / 100, h / 100, tuple(x / max(SKY) for x in SKY)
+        o = bpy.data.objects.new(f"sky_{i}", d)
+        o.location = Vector((c, e, zc) if horiz else (e, c, zc)) / 100
+        o.rotation_euler = Vector((0, -sgn, 0) if horiz else (-sgn, 0, 0)).to_track_quat("-Z", "Y").to_euler()
+        sc.collection.objects.link(o)
+        sky_lights.append((o, d, math.pi * w * h / 1e4 * max(SKY)))  # power = pi * area * radiance
+
+    def sky_strength(k):
+        for _, d, p in sky_lights:
+            d.energy = p * k
 
     # one light map UV for everything
     bpy.context.view_layer.objects.active = home
@@ -638,7 +655,26 @@ def build():
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.005)
-    bpy.ops.uv.average_islands_scale()  # one texel density for the walls and the furniture alike
+    bpy.ops.uv.average_islands_scale()  # one texel density to start from
+    bpy.ops.object.mode_set(mode="OBJECT")
+    # then each island is scaled by what it is (DENSITY), before the packing shares the atlas out: the texels go where they are seen
+    floors = {r["floor"] for r in cfg["rooms"]}
+    bu = bmesh.new()
+    bu.from_mesh(me)
+    uv = bu.loops.layers.uv.active
+    isl = {i: fs for i, fs in enumerate(bmesh_utils.bmesh_linked_uv_islands(bu, uv))}  # Blender's own islands: scaled whole, never torn
+    for fs in isl.values():
+        name = slots[fs[0].material_index]
+        k = DENSITY.get(name, 1 if name in floors else FURNITURE_DENSITY)
+        ls = [l for f in fs for l in f.loops]
+        c = sum((l[uv].uv for l in ls), Vector((0, 0))) / len(ls)
+        for l in ls:
+            l[uv].uv = c + (l[uv].uv - c) * k
+    bu.to_mesh(me)
+    bu.free()
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")  # the packing moves the selected UVs only: after the scaling none is
     bpy.ops.uv.pack_islands(rotate=True, margin=0.004)
     bpy.ops.object.mode_set(mode="OBJECT")
     bpy.ops.object.shade_smooth_by_angle(angle=math.radians(50))
@@ -666,19 +702,23 @@ def build():
         dev.use = dev.type == "CUDA"
     world = bpy.data.worlds.new("sky")
     world.use_nodes = True
-    sky = world.node_tree.nodes["Background"]
-    sky.inputs["Color"].default_value = SKY + (1,)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0  # black: the sky comes in through the windows only
     sc.world = world
 
-    # Cycles does not denoise a bake: run each map through the OIDN compositor node instead
+    # Cycles does not denoise a bake: run each map through the OIDN compositor node instead, guided by the baked albedo and normals, so it
+    # keeps the edges between faces and does not smear one light map island into its neighbour in the atlas
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     sc.collection.objects.link(cam)
     sc.camera = cam
     sc.use_nodes = True
     cn = sc.node_tree
     cn.nodes.clear()
-    src, dn, comp = (cn.nodes.new(t) for t in ("CompositorNodeImage", "CompositorNodeDenoise", "CompositorNodeComposite"))
+    src, alb, nrm, dn, comp = (cn.nodes.new(t) for t in ("CompositorNodeImage", "CompositorNodeImage", "CompositorNodeImage", "CompositorNodeDenoise",
+                                                           "CompositorNodeComposite"))
+    dn.prefilter, dn.use_hdr = "ACCURATE", True
     cn.links.new(src.outputs["Image"], dn.inputs["Image"])
+    cn.links.new(alb.outputs["Image"], dn.inputs["Albedo"])
+    cn.links.new(nrm.outputs["Image"], dn.inputs["Normal"])
     cn.links.new(dn.outputs["Image"], comp.inputs["Image"])
     sc.render.resolution_percentage, sc.render.dither_intensity = 100, 0
 
@@ -702,12 +742,29 @@ def build():
         (out / "tmp.exr").unlink()
         return a.reshape(-1, 4)[:, :3]
 
+    def guide(name, kind, **kw):  # a one-sample bake of the albedo or the normals, as a float image for the denoiser
+        img = bpy.data.images.new(name, SIZE, SIZE, float_buffer=True)
+        img.colorspace_settings.name = "Non-Color"
+        for n in bake_nodes:
+            n.image = img
+        sc.cycles.samples = 1
+        bpy.ops.object.bake(type=kind, margin=8, margin_type="EXTEND", **kw)
+        sc.cycles.samples = SAMPLES
+        if kind == "NORMAL":  # baked as 0..1 colours; the denoiser wants -1..1
+            a = np.empty(SIZE * SIZE * 4, np.float32)
+            img.pixels.foreach_get(a)
+            a = a.reshape(-1, 4)
+            a[:, :3] = a[:, :3] * 2 - 1
+            img.pixels.foreach_set(a.ravel())
+        return img
+    alb.image = guide("albedo", "DIFFUSE", pass_filter={"COLOR"})
+    nrm.image = guide("normal", "NORMAL", normal_space="OBJECT")
+
     LUM = np.array([0.2126, 0.7152, 0.0722], np.float32)
     raw, t0 = {}, time.time()
     lamp = {l["id"]: l for l in cfg["lamps"]}
-    for name, lid in [("base", None), ("daylight", None)] + [(l["id"], l["id"]) for l in cfg["lamps"]]:
-        sky.inputs["Strength"].default_value = {"base": BASE_SKY, "daylight": 1}.get(name, 0)
-        sun.energy = SUN if name == "daylight" else 0
+    for name, lid in [("daylight", None)] + [(l["id"], l["id"]) for l in cfg["lamps"]]:
+        sky_strength(1 if name == "daylight" else 0)
         for k, d in lights.items():
             d.energy = watts(lamp[k]) if k == lid else 0
         img = bpy.data.images.new("raw_" + name, SIZE, SIZE, float_buffer=True)
@@ -725,13 +782,30 @@ def build():
     tot = sum(a for n, a in raw.items() if n != "daylight") @ LUM
     med = float(np.median(tot[tot > 1e-6]))
     k = min(EXPOSURE, MAX_MEDIAN / med) * cfg.get("exposure", 1)
-    print(f"exposure {k:.3g}; everything-on median luminance {k * med:.2f} (0.4 ~ a well lit room, >0.8 is blown out)", flush=True)
+    print(f"exposure {k:.3g}; everything-on median luminance {k * med:.2f} (0.55 ~ a well lit room, >1 is blown out)", flush=True)
 
-    def png(name, a, w, h, fmt=LM_FMT, flip=False):
-        """8-bit sRGB image of clip(a / p999); returns (bytes, gain)."""
+    def floor_texels(rect, n=400):
+        """Light map pixel indices of random points on the floor faces inside a room rect (cm): where its daylight is measured."""
+        x, y, w, d = rect
+        uvl, rng, idx = me.uv_layers["LM"].data, np.random.default_rng(0), []
+        for f in me.polygons:
+            c = f.center * 100
+            if f.normal.z < 0.9 or abs(c.z) > 0.5 or not (x < c.x < x + w and y < c.y < y + d):
+                continue
+            uvs = np.array([uvl[li].uv[:] for li in f.loop_indices])
+            for j in range(1, len(uvs) - 1):  # the fan's triangles
+                a, b = rng.random((2, n))
+                flip = a + b > 1
+                a[flip], b[flip] = 1 - a[flip], 1 - b[flip]
+                px = np.clip(((uvs[0] + a[:, None] * (uvs[j] - uvs[0]) + b[:, None] * (uvs[j + 1] - uvs[0])) * SIZE).astype(int), 0, SIZE - 1)
+                idx.append(px[:, 1] * SIZE + px[:, 0])
+        return np.concatenate(idx) if idx else np.array([], int)
+
+    def png(name, a, w, h, fmt=LM_FMT, flip=False, gray=False):
+        """8-bit sRGB image of clip(a / p999) (gray: its luminance, a lamp's map: the viewer packs three in one texture); returns the gain."""
         lum = a @ LUM
         p = float(np.percentile(lum[lum > 1e-6], 99.9)) if (lum > 1e-6).any() else 1.0
-        y = np.clip(a / p, 0, 1)
+        y = np.clip((np.repeat(lum[:, None], 3, 1) if gray else a) / p, 0, 1)
         y = np.where(y <= 0.0031308, 12.92 * y, 1.055 * np.power(y, 1 / 2.4) - 0.055)
         rgba = np.concatenate([y, np.ones((len(y), 1), np.float32)], 1).astype(np.float32)
         if flip:
@@ -742,15 +816,14 @@ def build():
         im.save(filepath=str(out / f"{name}.{LM_EXT}"), quality=LM_Q)
         return p * k
 
-    ks = SKY_EXPOSURE * cfg.get("exposure", 1) / k  # the sky maps: their own exposure, not capped by the lamps
+    # the daylight's exposure: the floor of the brightest window-lit room gets a median of ROOM_DAY, the same factor everywhere
     day = raw["daylight"] @ LUM
-    dm = float(np.median(day[day > 1e-6])) * k * ks
-    lift = min(6, max(1, DAY_MEDIAN / dm))
-    ks *= lift
-    print(f"daylight median {dm:.4f} -> {dm * lift:.4f} (x{lift:.2f})", flush=True)
+    meds = {r.get("name", r.get("id", "")): float(np.median(day[i])) for r in cfg["rooms"] for i in [floor_texels(r["rect"])] if len(i)}
+    ks = ROOM_DAY / max(max(meds.values(), default=0), 1e-9)
+    print("daylight floor medians (1 = the brightest room): " + ", ".join(f"{n} {v / max(meds.values()):.3f}" for n, v in meds.items()), flush=True)
     maps = {}
     for name, a in raw.items():
-        maps[name] = {"gain": png(name, a, SIZE, SIZE) * (ks if name in ("base", "daylight") else 1), "texture": name}
+        maps[name] = {"gain": png(name, a, SIZE, SIZE, gray=name != "daylight") * (ks / k if name == "daylight" else 1), "texture": name}
     del raw
 
     # fixtures (emissive shades), glass: made after the bake so they do not block the lamps
@@ -818,8 +891,7 @@ def build():
     sc.collection.objects.link(go)
 
     # reflection probe: equirect panorama from the main room, everything on at the default levels
-    sky.inputs["Strength"].default_value = BASE_SKY + DAY
-    sun.energy = SUN * DAY
+    sky_strength(DUSK)
     for l in cfg["lamps"]:
         lights[l["id"]].energy, lights[l["id"]].color = watts(l) * l.get("level", 1), rgbs[l["id"]]
     r0 = cfg["rooms"][0]["rect"]
@@ -831,19 +903,22 @@ def build():
     gain = png("env", env, 1024, 512, flip=True)
     cam.data.type = "PERSP"
 
+    for o, d, _ in sky_lights:  # baked: not glTF lights (the viewer takes every light for a lamp)
+        bpy.data.objects.remove(o)
+        bpy.data.lights.remove(d)
     raw_glb = out / "raw.glb"
     bpy.ops.object.select_all(action="DESELECT")
     bpy.ops.export_scene.gltf(filepath=str(raw_glb), export_format="GLB", export_lights=True, export_extras=True,
                               export_vertex_color="NONE", export_cameras=False)
+    names = {r.get("id", r.get("name")): r.get("name", r.get("id", "")) for r in cfg["rooms"]}  # rooms[].in: the id of the room a zone is part of
     # what pack() embeds next to the glb: the images are named, pack() swaps the names for texture indices
     (out / "extras.json").write_text(json.dumps({"madori": {
-        "base": dict(maps["base"], level=1, sky=[c * k * ks * BASE_SKY for c in SKY]),
-        "daylight": dict(maps["daylight"], level=DAY, sky=[c * k * ks for c in SKY]),
-        "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1)) for l in cfg["lamps"]},
+        "daylight": dict(maps["daylight"], level=1),
+        "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1), at=l["at"], entity=l.get("entity", "")) for l in cfg["lamps"]},
         "env": {"texture": "env", "gain": gain},
         "patterns": {n: PATTERN[n] for n in slots if n in PATTERN}, "cut": style.get("cut", []),
         "camera": cfg["camera"], "views": cfg.get("views", {}),
-        "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"]} for r in cfg["rooms"]]}}))
+        "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"], **({"in": names[r["in"]]} if r.get("in") else {})} for r in cfg["rooms"]]}}))
 
     # reference render, everything on: what the browser should look like
     cam.data.lens = 18

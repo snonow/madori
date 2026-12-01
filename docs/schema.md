@@ -22,6 +22,7 @@ usable `model` is skipped without a message. Check the bake log and the referenc
 | `doors`, `windows`, `furniture` | no | Default to empty. |
 | `views` | no | Extra named camera views, copied unchanged into the GLB. The viewer already makes an `Overview` and one view per room. |
 | `style` | no | `{palette, pattern}`: material colours and their procedural detail, see [`style`](#style). |
+| `exposure` | no | A multiplier on the lamps' automatic exposure. The daylight has its own: the brightest window-lit room's floor sets it. |
 | `probe` | no | `[x, y, z]` cm of the reflection probe. Default: the centre of the first room at z = 130. |
 | `name` | ignored | The output name is the YAML file name without extension. |
 
@@ -33,6 +34,11 @@ usable `model` is skipped without a message. Check the bake log and the referenc
 | `floor` | yes | A material name. The sample uses `parquet` and `tile`; see [`style`](#style). |
 | `name` | no | The room's name in the viewer: a room button, and a tap on that floor zooms to it. Default: `id`. |
 | `id` | no | For humans, and the name when `name` is absent. |
+| `in` | no | The `id` of the room this rect is a **zone** of (a kitchen corner of a living room, a shower in a bathroom). |
+
+The hierarchy is home, rooms, zones, devices ([ADR 9](adr/0009-window-light-live-sun.md)). A flat has one floor, so the floor level is
+skipped (the bake models one floor). A room is its own rect and the rects that name it in `in`: the viewer frames and tints them together,
+its sheet drives the lights of all of them and lists the zones; a lamp belongs to the rect it stands in (or the nearest one).
 
 The ceiling is one plane over the bounding box of all walls, hidden when seen from above.
 
@@ -96,7 +102,7 @@ Adding one means adding its Poly Haven id and its `paint` (palette material) to 
 
 ## `lamps[]`
 
-Each lamp is one point light (radius 8 cm) with its own light map.
+Each lamp is one point light (radius 8 cm) with its own light map, grey (the viewer tints it with the lamp's colour and packs three per texture).
 
 | Key | Required | Meaning |
 |---|---|---|
@@ -105,7 +111,7 @@ Each lamp is one point light (radius 8 cm) with its own light map.
 | `kelvin` | no | Colour temperature of the baked colour. Default `3000`. |
 | `level` | no | Brightness the viewer starts with (1 = full), also used for this lamp in the reflection probe. The light map itself is always baked at full power, so `level` can be changed later without a rebake only through the viewer. Default `1`. |
 | `fixture` | no | The visible emissive part: `globe` (sphere, `size` cm across, default 26), `spot` (disc in the ceiling), `dome` (a flush ceiling light, 30 cm), `bar` (a light bar on a wall: `length` cm, default 20, shining along `facing` [dx, dy]; an area light), `none` (nothing, a model is the shade). Anything else, or absent, gives a table-lamp frustum shade. |
-| `entity` | no | The Home Assistant entity the card binds this lamp to, for example `light.living_room_ceiling`. Default empty (the lamp then cannot be controlled from the card). |
+| `entity` | no | The Home Assistant entity the card binds this lamp to, for example `light.living_room_ceiling`. Default empty: the lamp cannot be controlled from the card, and its room's sheet counts it as a fixture not connected. |
 
 The bake prints a warning for every two furniture footprints, or a footprint and a wall, that go more than 1 cm into each other
 (outside door and window openings; rugs, throws and blocks of one material are exempt): something drawn through something else.
@@ -114,7 +120,8 @@ The bake prints a warning for every two furniture footprints, or a footprint and
 
 `camera: {at: [x, y, z], look: [x, y, z], elevation: 55}` is the first view and the reference render.
 `camera` also sets the fixed angle of the dollhouse (the overview and every room framing): the viewer looks at the flat along
-`look - at` in plan, from `elevation` degrees up (default 55). The user cannot turn it ([ADR 8](adr/0008-fixed-camera.md)).
+`look - at` in plan, from `elevation` degrees up (default 55), and from the three other viewpoint stops a quarter turn apart
+([ADR 9](adr/0009-window-light-live-sun.md)). There is no free camera ([ADR 8](adr/0008-fixed-camera.md)).
 `views: {Name: {position: [x, y, z], target: [x, y, z]}}` are extra named views; the card shows them next to `Overview` and the
 rooms, and flies between them. Values are centimetres in the same axes as the plan.
 

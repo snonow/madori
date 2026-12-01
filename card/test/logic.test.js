@@ -128,3 +128,18 @@ test('strings: yaml language, else English', () => {
   assert.equal(strings('xx').allOff, 'All off');
   assert.equal(strings('fr').lights(3, 1), '3 lumières · 1 allumée');
 });
+
+import { topRoom, within, crumbs, zonesOf, tapRoom } from '../src/logic.js';
+test('the hierarchy: zones belong to a room, a tap picks the room first, then its zones', () => {
+  const rooms = [{ name: 'Hall' }, { name: 'Closet', parent: 'Hall' }, { name: 'Living' }, { name: 'Bed', parent: 'Living' }];
+  assert.equal(topRoom('Closet', rooms), 'Hall');
+  assert.equal(topRoom('Living', rooms), 'Living');
+  assert.ok(within('Closet', 'Hall', rooms) && within('Hall', 'Hall', rooms) && !within('Bed', 'Hall', rooms));
+  assert.deepEqual(crumbs('Bed', rooms), ['Living', 'Bed']);
+  assert.deepEqual(crumbs('Hall', rooms), ['Hall']);
+  assert.deepEqual(zonesOf('Hall', rooms), ['Closet']);
+  assert.equal(tapRoom('Closet', null, rooms), 'Hall', 'from the overview a zone selects its room');
+  assert.equal(tapRoom('Closet', 'Hall', rooms), 'Closet', 'inside the room, the zone');
+  assert.equal(tapRoom('Bed', 'Closet', rooms), 'Living', 'another room: the whole room');
+  assert.equal(tapRoom('Hall', 'Closet', rooms), 'Hall', 'back to the room from its zone');
+});
