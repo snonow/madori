@@ -22,5 +22,8 @@ draws, and the visual test fails when the middle of the flat shows the sky.
   whatever wall it is on (it was fixed for a window on the low y wall). The viewer's noon is brighter: 320 times the baked dusk,
   the sky filling windowless rooms 21 times. Its noon read dark brown; it now reads as a lit room with the lamps off.
 
+Amended by [ADR 9](0009-window-light-live-sun.md): four viewpoint stops, a swipe or a button apart; the daylight comes through the
+windows only and the sun is live.
+
 Rejected: an orbit limited to a few degrees (still a gesture that moves the view, and the owner asked for none); snapping
 back after a drag (motion the user did not ask for).

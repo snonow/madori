@@ -33,8 +33,13 @@ fade towards the fog colour with distance or to turn `tree` into a darker green 
 
 The viewer places the flat at its `floor` (metres above the street) inside the building the exterior extruded, and lowers every
 building within 20 m of the flat, whole, to the flat's floor: the flat sits on its own building as on a plinth, and no neighbour
-hides it. The volumes stay closed (no section, nothing floating at any angle); there are no trees and no cast shadows, so the
-context stays a quiet massing ([ADR 8](adr/0008-fixed-camera.md)). Without an exterior glb (or before it has
+hides it. The volumes stay closed (no section, nothing floating at any angle) and no tree is drawn, so the context stays a quiet
+massing ([ADR 8](adr/0008-fixed-camera.md)). The sun's shadow map still sees them as they are ([ADR 9](adr/0009-window-light-live-sun.md)):
+every building but the flat's own at its real height, and the trees, cast their shadow on the windows; nothing is shadowed outside.
+
+`exterior.neighbours` (`[[x, y, w, d], ...]`, cm in the flat's plan) are the units beside the flat in its building, which the open data
+does not split: closed clay volumes at the flat's level, as high as the cut walls (so they never hide the flat), full height for the sun.
+Without an exterior glb (or before it has
 loaded) the viewer draws a plain plinth under the flat's footprint, `floor` metres deep, fading into the horizon colour.
 
 ## Good behaviour

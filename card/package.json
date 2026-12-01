@@ -8,7 +8,7 @@
     "build": "vite build",
     "build:app": "vite build -c vite.app.config.js",
     "test": "node --test --test-timeout=60000 test/*.test.js",
-    "test:e2e": "npm run build:app && node test/e2e.mjs",
+    "test:e2e": "npm run build:app && node test/e2e.mjs && node test/light.mjs",
     "test:webkit": "npm run build:app && node test/webkit.mjs",
     "test:visual": "npm run build:app && node test/visual.mjs"
   },

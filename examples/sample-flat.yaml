@@ -18,7 +18,8 @@ wall: 10
 rooms:
   - {id: living,  name: Living room, rect: [0, 0, 400, 300],   floor: parquet}
   - {id: kitchen, name: Kitchen,     rect: [400, 0, 250, 300], floor: tile}
-  - {id: bedroom, name: Bedroom,     rect: [0, 300, 650, 250], floor: parquet}
+  - {id: bedroom, name: Bedroom,     rect: [160, 300, 490, 250], floor: parquet}
+  - {id: bath,    name: Bathroom,    rect: [0, 300, 160, 250],   floor: tile}  # no window: lit through its door only
 walls:
   - [0, 0, 650, 0]
   - [650, 0, 650, 550]
@@ -26,9 +27,11 @@ walls:
   - [0, 550, 0, 0]
   - [400, 0, 400, 300]
   - [0, 300, 650, 300]
+  - [160, 300, 160, 550]
 doors:
   - {at: [320, 300], w: 90, h: 205}
   - {at: [400, 200], w: 90, h: 205}
+  - {at: [160, 365], w: 80, h: 205, swing: -1, open: 80}
 windows:
   - {at: [200, 0],   w: 160, sill: 90, h: 130}
   - {at: [325, 550], w: 140, sill: 90, h: 130}
@@ -54,14 +57,19 @@ furniture:
   - {id: bed,        kind: bed,        at: [470, 440], size: [160, 205, 44]}
   - {id: nightstand, kind: nightstand, at: [580, 515], size: [42, 40, 52], model: side_table_01}
   - {id: bedside_lamp, kind: tablelamp, at: [580, 515], size: [14, 14, 28], z: 52}
-  - {id: wardrobe,   kind: wardrobe,   at: [65, 520],  size: [120, 50, 210]}
+  - {id: wardrobe,   kind: wardrobe,   at: [620, 390], size: [120, 50, 210], rot: 270}
   - {id: tv,         kind: tv,         at: [470, 307], size: [90, 4, 52], z: 105, rot: 180, wall: true}
   - {id: radiator_2, kind: radiator,   at: [325, 539], size: [100, 10, 55], z: 12}
+  # bathroom
+  - {id: basin,      kind: counter,    at: [80, 522],  size: [90, 45, 85]}
+  - {id: towels,     kind: towel_radiator, at: [10, 430], size: [50, 12, 110], z: 60, rot: 270}
+  - {id: shower,     kind: block,      at: [45, 345],  size: [80, 80, 3], material: ceramic}
 lamps:
   - {id: living_ceiling, at: [150, 150, 205], kelvin: 2700, level: 0.85, fixture: globe, entity: light.example_living_ceiling}
   - {id: living_floor,   at: [275, 270, 160], kelvin: 2400, level: 1.0,  fixture: shade, entity: light.example_living_floor}
   - {id: kitchen_spot,   at: [525, 150, 245], kelvin: 4000, level: 0.55, fixture: spot,  entity: light.example_kitchen_spot}
   - {id: bedside,        at: [580, 515, 92],  kelvin: 2400, level: 0.9,  fixture: shade, entity: light.example_bedside}
+  - {id: bath_ceiling,   at: [80, 425, 248],  kelvin: 3500, level: 0,    fixture: dome,  entity: light.example_bath_ceiling}
 camera: {at: [30, 25, 140], look: [230, 200, 65]}
 style:
   palette: {sofa: "#7d8d99"}  # every material has a default (bake/madori_bake.py); this line shows the syntax
