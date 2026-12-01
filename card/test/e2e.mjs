@@ -27,7 +27,7 @@ try {
 
   // one lamp: its sheet, its switch
   await lamp.click();
-  const sheet = page.getByRole('dialog', { name: 'Living floor' });
+  const sheet = page.getByRole('dialog', { name: 'Living floor', exact: true });
   await sheet.waitFor();
   await sheet.getByRole('switch').click();
   await page.getByRole('button', { name: /Living floor, Off/ }).waitFor();
@@ -36,11 +36,12 @@ try {
   await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
 
   // a room: a tap on its floor selects it, the sheet drives its lights together
-  const k = await engine(() => { const r = window.madori.rooms.find((x) => x.name === 'Kitchen').rect; return window.madori.project([r[0] + r[2] / 2, r[1] + r[3] / 2, 0]); });
+  // a floor point away from the kitchen's lamp dot (a tap within 32 px of a dot is that lamp)
+  const k = await engine(() => { const r = window.madori.rooms.find((x) => x.name === 'Kitchen').rect; return window.madori.project([r[0] + 40, r[1] + r[3] - 40, 0]); });
   await page.touchscreen.tap(k.x, k.y);
-  const room = page.getByRole('dialog', { name: 'Kitchen' });
+  const room = page.getByRole('dialog', { name: 'Kitchen', exact: true });
   await room.waitFor();
-  assert.ok(await room.getByText('1 light').count(), 'the room counts its lights');
+  await room.getByText('1 light', { exact: true }).waitFor({ timeout: 5000 }); // the room counts its lights
   await room.getByRole('button', { name: 'Red' }).click();
   await page.waitForFunction(() => { const c = window.madori.lights.find((l) => l.id === 'kitchen_spot').rgb; return c.r > 0.9 && c.g < 0.2; });
   await page.keyboard.press('Escape');
