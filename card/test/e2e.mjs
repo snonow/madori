@@ -7,7 +7,7 @@ import { start } from './serve.mjs';
 const { url, browser, close } = await start();
 let failed;
 try {
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }); // no flights: a tap lands where it was aimed
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${url}?demo&noext`);
