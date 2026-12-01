@@ -310,7 +310,8 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
         worldPos(s);
         s.fragmentShader = 'varying vec3 vW;uniform vec3 uHoleLo;uniform vec3 uHoleHi;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>',
           '#include <clipping_planes_fragment>\nif (all(greaterThan(vW, uHoleLo)) && all(lessThan(vW, uHoleHi))) discard;')
-          .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (!gl_FrontFacing) normal = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);');
+          .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (!gl_FrontFacing) normal = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);')
+          .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('&& receiveShadow )', '&& receiveShadow && gl_FrontFacing )')); // no shadow acne on the fake roof
       };
       // metalness 0: a glb mesh without a material is metallic by the glTF default, black without an env map
       g.scene.traverse(o => {
