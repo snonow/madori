@@ -10,18 +10,19 @@ import {N8AOPostPass} from 'n8ao';
 import {sunPosition} from '../../exterior/sun.js';
 import {smoothstep, dollhouse, isCut, cutHeight, mood, governor, stepDown} from './util.js';
 
-const GRADE = new THREE.Color(1, 1, 0.97); // near-neutral grade, applied to every light
+const GRADE = new THREE.Color(1, 0.99, 0.955); // a touch warm, applied to every light (ADR 7)
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
 const LAMP_TINT = 0.55; // share of a lamp's colour kept (the rest is white): 2700 K reads warm without turning the matte palette orange
 // yaml (x, y, z) cm <-> three (x, z, -y) m
 const toThree = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
 const fromThree = p => [p.x * 100, -p.z * 100, p.y * 100];
 const UP = new THREE.Vector3(0, 1, 0);
-const CONTRAST = 0.12, SATURATION = 0; // the grade: AgX alone is flat; both paths (post chain, plain renderer) apply the same
+const BRIGHTNESS = 0.015, CONTRAST = 0.05, SATURATION = 0.06; // the soft grade (ADR 7): lifted blacks, gentle contrast, a little colour;
+// both paths (post chain, plain renderer) apply the same
 // plain-renderer path: contrast and saturation right after three's tone mapping (render targets are not tone mapped, so the post path is untouched)
 THREE.ShaderChunk.tonemapping_fragment = `#if defined( TONE_MAPPING )
   gl_FragColor.rgb = max(toneMapping( gl_FragColor.rgb ), 0.);
-  gl_FragColor.rgb = max((gl_FragColor.rgb - .5) * ${(1 + CONTRAST).toFixed(3)} + .5, 0.);
+  gl_FragColor.rgb = max((gl_FragColor.rgb + ${BRIGHTNESS.toFixed(3)} - .5) * ${(1 + CONTRAST).toFixed(3)} + .5, 0.);
   gl_FragColor.rgb = mix(vec3(dot(gl_FragColor.rgb, vec3(.2126, .7152, .0722))), gl_FragColor.rgb, ${(1 + SATURATION).toFixed(3)});
 #endif`;
 // interior materials are lit by the baked maps only: the sun and the sky fill belong to the exterior
@@ -32,18 +33,48 @@ const noExteriorLights = s => {
 const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 // sky gradients (sRGB: horizon, zenith) and the section cap (linear) of the three moods; dusk is style A, night style C
 const SKY = {dusk: ['#bfaaa2', '#262c44'], day: ['#f4f2ee', '#bfd3e8'], night: ['#121624', '#020306']};
-const CAP = {dusk: [0.035, 0.035, 0.04], day: [0.07, 0.07, 0.075], night: [0.012, 0.012, 0.015]}; // dark poche, as an architect's section
+const CAP = {dusk: [0.07, 0.066, 0.064], day: [0.12, 0.115, 0.11], night: [0.02, 0.02, 0.022]}; // a soft warm poche, as an architect's section
 const NOON = 4; // the baked daylight level is a dusk; full sun is this many times brighter
 // what the dollhouse cuts: walls (inside faces 'plaster', outside faces 'shell') and their openings, never furniture
 const CUT = new Set(['plaster', 'shell', 'frame', 'curtain', 'rail', 'glass']);
-const worldPos = s => {s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.)).xyz;');};
+// vW: the world position, in the vertex and fragment shaders (once, several patches may ask)
+const worldPos = s => {
+  if (s.vertexShader.startsWith('varying vec3 vW;')) return;
+  s.vertexShader = 'varying vec3 vW;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(transformed, 1.)).xyz;');
+  s.fragmentShader = 'varying vec3 vW;\n' + s.fragmentShader;
+};
+// cheap procedural detail on the real colours (ADR 7), in world space (m). uPat: 0 none, 1 planks, 2 grain, 3 tiles, 4 weave, 5 ribs.
+// Lines are antialiased and fade out before they get thinner than a pixel, so the overview does not shimmer.
+const PATTERNS = {planks: 1, grain: 2, tiles: 3, weave: 4, ribs: 5};
+const DETAIL = `uniform float uPat;
+float h1(vec2 p){return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);}
+float vn(vec2 p){vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f);
+  return mix(mix(h1(i), h1(i + vec2(1., 0.)), f.x), mix(h1(i + vec2(0., 1.)), h1(i + 1.), f.x), f.y);}
+float groove(float p, float w){float d = abs(fract(p + .5) - .5), fw = fwidth(p); return (1. - smoothstep(w * .5, w * .5 + fw, d)) * clamp(1.5 - fw / w, 0., 1.);}
+vec3 detail(vec3 P){
+  vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+  vec2 q = abs(N.y) > .5 ? P.xz : abs(N.x) > abs(N.z) ? P.zy : P.xy;
+  if (uPat < 1.5) { // 18 cm boards along x, joints staggered every 1.2 m, a tone per board, grain along it
+    float row = floor(q.y / .18), x = q.x / 1.2 + h1(vec2(row, 7.)), lines = max(groove(q.y / .18, .02), groove(x, .003));
+    return vec3((.9 + .2 * h1(vec2(row, floor(x)))) * (.94 + .12 * vn(vec2(q.x * 3., q.y * 60.))) * (1. - .4 * lines));
+  }
+  if (uPat < 2.5) return vec3(.94 + .12 * vn(vec2(q.x * 4., q.y * 50.)));
+  if (uPat < 3.5) { // 30 cm tiles, light grout
+    float lines = max(groove(q.x / .3, .02), groove(q.y / .3, .02));
+    return vec3((.97 + .06 * h1(floor(q / .3))) * (1. - .25 * lines));
+  }
+  if (uPat > 4.5) return vec3(1. - .3 * step(abs(N.y), .5) * groove(q.x / .045, .25)); // vertical ribs every 4.5 cm
+  float f = clamp(1.5 - fwidth(q.x * 250.), 0., 1.);
+  return vec3((.96 + .08 * vn(q * 25.)) * (1. - .08 * f * (.5 + .5 * sin(q.x * 1571.) * sin(q.y * 1571.))));
+}
+`;
 // the section, as isCut in util.js: vW is the world position; back faces seen through the cut are painted as a flat cap, and so are the wall
 // tops under the ceiling (baked dark: the ceiling covers them). The cut edge is antialiased: cutA is the pixel's coverage, turned into MSAA
 // samples by alpha to coverage (the material's alphaToCoverage), so the edge is as smooth as a geometric one.
 const cutShader = (u, cap) => s => {
   Object.assign(s.uniforms, u);
   worldPos(s);
-  s.fragmentShader = 'varying vec3 vW;uniform vec4 uCutBox;uniform vec2 uCutDir;uniform float uCutY;uniform float uTop;uniform vec3 uCap;\n' + s.fragmentShader
+  s.fragmentShader = 'uniform vec4 uCutBox;uniform vec2 uCutDir;uniform float uCutY;uniform float uTop;uniform vec3 uCap;\n' + s.fragmentShader
     .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
   vec2 q = vW.xz + uCutDir * .6;
   float cutD = min(min(vW.y - uCutY, min(q.x - uCutBox.x, q.y - uCutBox.y)), min(uCutBox.z - q.x, uCutBox.w - q.y)); // > 0: cut away
@@ -88,7 +119,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   composer.addPass(new RenderPass(scene, cam));
   composer.addPass(ao);
   composer.addPass(new EffectPass(cam, new VignetteEffect({offset: 0.3, darkness: 0.5}), new ToneMappingEffect({mode: ToneMappingMode.AGX}),
-    new BrightnessContrastEffect({contrast: CONTRAST}), new HueSaturationEffect({saturation: SATURATION})));
+    new BrightnessContrastEffect({brightness: BRIGHTNESS, contrast: CONTRAST}), new HueSaturationEffect({saturation: SATURATION})));
   composer.addPass(new EffectPass(cam, new SMAAEffect()));
   const listeners = new Set(), qlisteners = new Set();
   let adaptive = quality.adaptive ?? true;
@@ -160,9 +191,12 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     .replace('texture2D( lightMap, vLightMapUv )', 'vec4( mixLM( vLightMapUv ), 1. )')
     .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''); // the probe is for reflections only
   // uAlbedo darkens the matte colours at night (style C): the lamps become the main light
-  const patch = s => {
-    Object.assign(s.uniforms, uni);
-    s.fragmentShader = decl + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb *= uAlbedo;');
+  // uPat: this material's pattern (a uniform per material: one program for all)
+  const patch = (s, uPat) => {
+    Object.assign(s.uniforms, uni, {uPat});
+    worldPos(s);
+    s.fragmentShader = decl + DETAIL + s.fragmentShader.replace('#include <color_fragment>',
+      '#include <color_fragment>\ndiffuseColor.rgb *= uAlbedo;\nif (uPat > .5) diffuseColor.rgb *= detail(vW);');
     noExteriorLights(s);
   };
   const cutPatch = cutShader(cutU, true), glassPatch = cutShader(cutU, false);
@@ -210,7 +244,8 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
       return;
     }
     s.lightMap = uni.tB.value; s.lightMap.channel = 0;
-    s.onBeforeCompile = cut ? st => {patch(st); cutPatch(st);} : patch;
+    const uPat = {value: PATTERNS[m.patterns?.[s.name]] ?? 0};
+    s.onBeforeCompile = cut ? st => {patch(st, uPat); cutPatch(st);} : st => patch(st, uPat);
     s.customProgramCacheKey = () => cut ? 'madori-cut' : 'madori';
   });
   scene.add(halo);
@@ -279,7 +314,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   plinth.position.set((flat.min.x + flat.max.x) / 2, flat.min.y - below / 2 - 0.002, (flat.min.z + flat.max.z) / 2);
   plinth.material.onBeforeCompile = s => {
     worldPos(s);
-    s.fragmentShader = 'varying vec3 vW;\n' + s.fragmentShader.replace('#include <fog_fragment>',
+    s.fragmentShader = s.fragmentShader.replace('#include <fog_fragment>',
       `#include <fog_fragment>\ngl_FragColor.rgb = mix(fogColor, gl_FragColor.rgb, smoothstep(${(flat.min.y - below).toFixed(3)}, ${(flat.min.y - Math.min(below, 3) * 0.3).toFixed(3)}, vW.y));`);
   };
   scene.add(plinth);
@@ -308,7 +343,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
       const carve = s => {
         Object.assign(s.uniforms, hole);
         worldPos(s);
-        s.fragmentShader = 'varying vec3 vW;uniform vec3 uHoleLo;uniform vec3 uHoleHi;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>',
+        s.fragmentShader = 'uniform vec3 uHoleLo;uniform vec3 uHoleHi;\n' + s.fragmentShader.replace('#include <clipping_planes_fragment>',
           '#include <clipping_planes_fragment>\nif (all(greaterThan(vW, uHoleLo)) && all(lessThan(vW, uHoleHi))) discard;')
           .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (!gl_FrontFacing) normal = normalize((viewMatrix * vec4(0., 1., 0., 0.)).xyz);')
           .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replaceAll('&& receiveShadow )', '&& receiveShadow && gl_FrontFacing )')); // no shadow acne on the fake roof

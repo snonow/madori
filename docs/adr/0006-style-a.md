@@ -13,3 +13,5 @@ pressed against a wall `cap`) and the viewer lights them like the exterior clay,
 poche. The cut edge is antialiased with alpha to coverage (no extra pass). Lamp colours keep 55 % of their tint so warm bulbs do
 not turn the matte palette orange; the default palette is off-white, light oak and blue-grey. The flat sits on its building, cut
 down to its floor around it, or on a plain plinth without an exterior.
+
+The pale palette was replaced by one realistic, softly graded look: [ADR 7](0007-looks.md).

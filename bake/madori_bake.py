@@ -5,14 +5,16 @@
 
 Run by uv it parses the yaml, fetches the CC0 models of bake/assets.yaml and calls `blender -b -P` on itself;
 run by Blender it builds the flat, bakes the light maps and exports.
-Look ("style A"): flat matte colours, no image textures. `style: {palette: {name: "#hex"}}` recolours any material.
+Look (ADR 7): real material colours, matte, no image textures; `style.palette` recolours any material, `style.pattern` picks the
+procedural detail the viewer draws on it.
 Optional yaml keys for real homes (all default to the old behaviour):
   walls[]     a 5th item is that wall's thickness in cm (default `wall`)
   furniture[] rot (deg about z, around the footprint centre) turns parametric pieces too; kind `block` is a plain box with
               `material:` (a palette name), for sinks, mats, curtains; on a model, `material:` paints the whole model
   lamps[]     lumens (default 800; 800 lm = 200 Blender watts), beam (deg: a spot cone, the lumens are focused into it)
+  furniture[] wall: true hangs a `tv` on the wall
   presets     name: [sRGB hex, roughness, metallic?] materials of your own (style.palette sets the colour only)
-  finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name
+  finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name (a preset: its real finish)
   exposure    multiplier on the automatic exposure (the all-on median is capped so a bright flat is not blown out)
 Output glb: flat materials (colour, roughness), one light map UV (TEXCOORD_0), named lamp/fixture nodes, and the light
 maps and the reflection probe as embedded WebP images indexed in asset.extras.madori.
@@ -33,6 +35,12 @@ BASE_SKY, DAY, SUN, SKY = 0.05, 0.12, 3, (0.5, 0.6, 0.9)
 EXPOSURE, MAX_MEDIAN = 2.6, 0.45  # radiance -> display, calibrated on examples/sample-flat.yaml (four 800 lm lamps); brightest median allowed
 WATTS_800 = 200  # Blender watts of an 800 lm lamp
 LM_FMT, LM_Q, LM_EXT = "WEBP", 92, "webp"  # light map image format, quality, extension
+
+
+def inside(p, boxes, m=0.0):
+    """p (x, y cm) strictly inside one of the boxes (x0, y0, x1, y1 cm) shrunk by m cm: m > 0 keeps a face lying on a box's side
+    (float noise puts its centre a hair inside) out."""
+    return any(a + m < p[0] < c - m and b + m < p[1] < d - m for a, b, c, d in boxes)
 
 
 def kelvin(t):
@@ -129,16 +137,21 @@ def build():
         c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
         return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c) + (1,)
 
-    # style A: flat matte colours (sRGB hex, roughness, metallic). frame/curtain/rail are the parts of walls and openings the viewer
-    # cuts down in the dollhouse view; yaml style.palette recolours, presets add [hex, roughness, metallic?] of your own.
-    PLAIN = {"plaster": ("#eeece8", 0.85), "ceiling": ("#eeece8", 0.9), "trim": ("#f5f4f1", 0.6), "frame": ("#f5f4f1", 0.6),
-             "parquet": ("#d9c7aa", 0.7), "tile": ("#e6e8e8", 0.5), "wood": ("#d4c2a6", 0.7), "laminate": ("#e4dccf", 0.7),
-             "sofa": ("#8e9cab", 0.9), "bed": ("#eeedea", 0.9), "rug": ("#dcd8d0", 0.95), "curtain": ("#e8e6e1", 0.9),
-             "ceramic": ("#f2f0ec", 0.4), "leaf": ("#98a998", 0.8), "ink": ("#5f6266", 0.8), "clay": ("#b99a86", 0.8),
-             "metal": ("#a4a4a8", 0.4, 0.7), "rail": ("#a4a4a8", 0.4, 0.7), "brass": ("#c2a878", 0.4, 1)}
+    # one realistic look (ADR 7): real material colours (sRGB hex, roughness, metallic), matte, no image texture; the viewer adds a
+    # cheap procedural detail per material (`pattern`: planks, grain, tiles, weave, ribs) and a soft grade. frame/curtain/rail are the
+    # parts of walls and openings the viewer cuts down in the dollhouse view. yaml style.palette recolours, presets add their own.
+    PLAIN = {"plaster": ("#ebe6de", 0.85), "ceiling": ("#efebe4", 0.9), "trim": ("#f3f0ea", 0.6), "frame": ("#f3f0ea", 0.6),
+             "parquet": ("#b8875a", 0.7), "tile": ("#c9c3b8", 0.5), "wood": ("#c48a55", 0.7), "laminate": ("#ece8e1", 0.7),
+             "sofa": ("#7d8d99", 0.9), "bed": ("#f3f1ec", 0.9), "rug": ("#cdbb9f", 0.95), "curtain": ("#eeebe4", 0.9),
+             "ceramic": ("#f3f1ed", 0.4), "leaf": ("#557d4a", 0.8), "ink": ("#2b2d31", 0.8), "clay": ("#b4673f", 0.8),
+             "metal": ("#8c8f94", 0.4, 0.7), "rail": ("#8c8f94", 0.4, 0.7), "brass": ("#b8955a", 0.4, 1),
+             "black": ("#1f2023", 0.5), "screen": ("#0d0e11", 0.3), "radiator": ("#f2f1ed", 0.4)}
+    PATTERN = {"radiator": "ribs", "parquet": "planks", "wood": "grain", "tile": "tiles", "sofa": "weave", "bed": "weave", "rug": "weave", "curtain": "weave"}
+    style = cfg.get("style", {})
+    PATTERN |= style.get("pattern", {})
     for k, v in cfg.get("presets", {}).items():
         PLAIN[k] = tuple(v)
-    for k, v in cfg.get("style", {}).get("palette", {}).items():
+    for k, v in style.get("palette", {}).items():
         PLAIN[k] = (v,) + PLAIN.get(k, ("", 0.85))[1:]
     FIN = cfg.get("finish", {})  # yaml: logical surface (plaster, ceiling, trim, wood, tile...) -> another palette name, for its colour:
     # the material keeps the logical name, which the viewer reads (walls, frames and curtains are cut by name)
@@ -149,9 +162,9 @@ def build():
             slots.append(name)
         return slots.index(name)
 
-    ZO = [0]  # z offset (cm) of the parametric piece being built: props that stand on a surface
+    ZO, F = [0], [{}]  # z offset (cm) of the parametric piece being built (props that stand on a surface), and its yaml item
 
-    def box(x0, y0, z0, x1, y1, z1, m, bev=0.4, M=None):
+    def box(x0, y0, z0, x1, y1, z1, m, bev=0.4, M=None, seg=2):
         """cm box, bevelled so the edges catch light; M (metres) places rotated parts such as door leaves."""
         vs = bmesh.ops.create_cube(bm, size=1)["verts"]
         for v in vs:
@@ -161,7 +174,7 @@ def build():
         for f in {f for v in vs for f in v.link_faces}:
             f.material_index = mat(m)
         if bev:
-            for f in bmesh.ops.bevel(bm, geom=list({e for v in vs for e in v.link_edges}), offset=bev / 100, segments=2,
+            for f in bmesh.ops.bevel(bm, geom=list({e for v in vs for e in v.link_edges}), offset=bev / 100, segments=seg,
                                      profile=0.5, affect="EDGES")["faces"]:
                 f.material_index = mat(m)
 
@@ -174,6 +187,22 @@ def build():
     def quad(pts, m):
         f = bm.faces.new([bm.verts.new(Vector(p) / 100) for p in pts])
         f.material_index = mat(m)
+
+    def drape(lo, hi, e, s, z0, z1, horiz, m="curtain"):
+        """Pleated sheer: one strip from lo to hi (cm) along x (horiz) or y, hanging z0..z1, its back at e across, folds 3 cm deep
+        toward side s; four 3 cm steps per fold, so it unwraps as one light map island and shades smooth."""
+        n = max(4, round((hi - lo) / 12) * 4)
+        cols = []
+        for i in range(n + 1):
+            t, a = lo + (hi - lo) * i / n, e + s * 1.5 * (1 - math.cos(i * math.pi / 2))
+            cols.append([bm.verts.new(Vector((t, a, z) if horiz else (a, t, z)) / 100 + Vector((0, 0, ZO[0] / 100))) for z in (z0, z1)])
+        want = Vector((0, s, 0) if horiz else (s, 0, 0))
+        for (b0, t0), (b1, t1) in zip(cols, cols[1:]):
+            f = bm.faces.new((b0, b1, t1, t0))
+            f.normal_update()
+            if f.normal.dot(want) < 0:
+                f.normal_flip()
+            f.material_index = mat(m)
 
     for r in cfg["rooms"]:
         x, y, w, d = r["rect"]
@@ -254,9 +283,9 @@ def build():
                 for s in sides:
                     e0, e1 = face(s, 0, 6)
                     along(lo - 5, hi + 5, e0, e1, h["sill"] - 1, h["sill"] + 2.5, "frame", 0.4)
-                    e0, e1 = face(s, 2, 7)
-                    along(lo - 45, lo - 5, e0, e1, 8, H - 12, "curtain", 1.5)
-                    along(hi + 5, hi + 45, e0, e1, 8, H - 12, "curtain", 1.5)
+                    e = p + s * (T / 2 + 2)  # sheers drawn open, from the rail to 2 cm above the floor
+                    drape(lo - 45, lo - 5, e, s, 2, H - 13, horiz)
+                    drape(hi + 5, hi + 45, e, s, 2, H - 13, horiz)
                     e0, e1 = face(s, 4, 6)
                     along(lo - 50, hi + 50, e0, e1, H - 14, H - 12, "rail", 0.3)
         seg(cur, a1 + T / 2, prev)
@@ -337,6 +366,44 @@ def build():
             box(hx - 0.5, y0 - 4, max(6, min(100, z1 - 40)), hx + 0.5, y0 - 1.5, z1, "metal", 0.2)
         box(x0 + 2, y0 + 2, 0, x1 - 2, y1 - 2, 6, "trim", 0.2)
 
+    def tv(x0, y0, x1, y1, h):  # a thin black slab with a screen glass on its front; on a small stand, or `wall: true` hung at the back
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        yb, z0 = (y1 - 3, 0) if F[0].get("wall") else (cy - 1.5, 7)
+        if not F[0].get("wall"):
+            box(cx - (x1 - x0) * 0.18, y0, 0, cx + (x1 - x0) * 0.18, y1, 1.2, "black", 0.4)    # foot
+            box(cx - 3, cy - 1, 1.2, cx + 3, cy + 2, z0 + 3, "black", 0.3)                  # neck
+        box(x0, yb, z0, x1, yb + 3, h, "black", 0.5)
+        box(x0 + 1, yb - 0.3, z0 + 1, x1 - 1, yb, h - 1, "screen", 0.1)
+
+    def radiator(x0, y0, x1, y1, h):  # white panel radiator 3 cm off the wall; its vertical ribs are drawn by the viewer (pattern
+        box(x0, y0, 0, x1, y1 - 3, h, "radiator", 0.8)  # "ribs"): rib geometry is thinner than a light map texel and bakes black
+
+    def towel_radiator(x0, y0, x1, y1, h):  # ladder: two upright rails and horizontal tubes in groups of five, 5 cm off the wall
+        c = max(y0 + 1.5, y1 - 6.5)
+        for a in (x0, x1 - 3):
+            box(a, c - 1.5, 0, a + 3, c + 1.5, h, "radiator", 0.8)
+        z, i = 3, 0
+        while z + 2.2 < h - 1:
+            box(x0 + 2.5, c - 1.1, z, x1 - 2.5, c + 1.1, z + 2.2, "radiator", 0.8)
+            i += 1
+            z += 10 if i % 5 == 0 else 5.5  # a wider gap for a towel
+
+    def armchair(x0, y0, x1, y1, h):  # lounge chair: wood legs, a soft seat, rounded arms, a back tilted 12 degrees
+        legs(x0, y0, x1, y1, 16, "wood", 5, 3.5)
+        a = min(15, (x1 - x0) * 0.2)                                    # arm width
+        box(x0 + 1, y0 + 3, 16, x1 - 1, y1 - 2, 30, "sofa", 5, seg=3)   # seat frame
+        box(x0 + a - 1, y0 + 1, 28, x1 - a + 1, y1 - 18, 42, "sofa", 5, seg=3)  # seat cushion, proud of the frame
+        for ax0, ax1 in ((x0, x0 + a), (x1 - a, x1)):
+            box(ax0, y0 + 5, 16, ax1, y1 - 2, min(62, h - 16), "sofa", 6, seg=3)
+        pv = Vector(((x0 + x1) / 2, y1 - 15, 30 + ZO[0])) / 100
+        M = Matrix.Translation(pv) @ Matrix.Rotation(math.radians(-12), 4, "X") @ Matrix.Translation(-pv)
+        box(x0 + a - 3, y1 - 22, 26, x1 - a + 3, y1 - 9, h - 2, "sofa", 6, M, seg=3)  # back: its top leans to the footprint's edge
+
+    def curtain(x0, y0, x1, y1, h):  # pleated sheer along x on a rail, front toward -y
+        e = (y0 + y1) / 2 + 1.5
+        drape(x0, x1, e, -1, 2, h - 3, True)
+        box(x0 - 3, e - 0.5, h - 4, x1 + 3, e + 1.5, h - 2, "rail", 0.3)
+
     def counter(x0, y0, x1, y1, h):
         box(x0 + 2, y0 + 2, 0, x1 - 2, y1 - 8, 8, "trim", 0.2)           # plinth
         box(x0, y0, 8, x1, y1, h - 4, "laminate", 0.5)
@@ -356,13 +423,15 @@ def build():
                 @ Matrix.Translation((0, 0, 0.28)) @ Matrix.Diagonal((1, 0.28, 0.85 + 0.15 * (i % 2), 1))
             solid("cone", "leaf", M, cap_ends=True, segments=10, radius1=0.09, radius2=0.0, depth=(h - 25) / 100 * 0.9)
 
-    kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed, nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant)
+    kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed,
+                 nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant, tv=tv, radiator=radiator, towel_radiator=towel_radiator,
+                 armchair=armchair, curtain=curtain)
     kinds["block"] = None  # a plain box of f["material"]
     for f in cfg.get("furniture", []):
         if f.get("model") in cfg["models"] or f["kind"] not in kinds:
             continue  # a model is added after the walls are welded; kind "lamp" exists only as a model
         (x, y), (w, d, h) = f["at"], f["size"]
-        ZO[0] = f.get("z", 0)
+        ZO[0], F[0] = f.get("z", 0), f
         old_v = set(bm.verts)
         if f["kind"] == "block":
             box(x - w / 2, y - d / 2, 0, x + w / 2, y + d / 2, h, f.get("material", "trim"), min(0.3, h / 4))
@@ -383,11 +452,9 @@ def build():
     walls = [(min(w[0], w[2]) - t / 2, min(w[1], w[3]) - t / 2, max(w[0], w[2]) + t / 2, max(w[1], w[3]) + t / 2)
              for w in cfg["walls"] for t in [w[4] if len(w) > 4 else T0]]
 
-    def inside(p, boxes):
-        return any(a < p.x < c and b < p.y < d for a, b, c, d in boxes)
     pl = mat("plaster")
     bmesh.ops.delete(bm, geom=[f for f in bm.faces for c in [f.calc_center_median() * 100] if f.material_index == pl and 0.5 < c.z < H - 0.5
-                               and inside(c, walls) and not any(a <= c.x <= d and b <= c.y <= e and z0 <= c.z <= z1 for a, b, z0, d, e, z1 in air)],
+                               and inside(c, walls, 0.5) and not any(a <= c.x <= d and b <= c.y <= e and z0 <= c.z <= z1 for a, b, z0, d, e, z1 in air)],
                      context="FACES_ONLY")
     bm.normal_update()
     # bevel the wall's outer corners and opening reveals: convex edges between two plaster faces, not on the floor or ceiling.
@@ -683,6 +750,7 @@ def build():
         "daylight": dict(maps["daylight"], level=DAY, sky=[c * k for c in SKY]),
         "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1)) for l in cfg["lamps"]},
         "env": {"texture": "env", "gain": gain},
+        "patterns": {n: PATTERN[n] for n in slots if n in PATTERN},
         "camera": cfg["camera"], "views": cfg.get("views", {}),
         "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"]} for r in cfg["rooms"]]}}))
 
