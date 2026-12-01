@@ -68,3 +68,42 @@ export function hassOrigin(value) {
 /** Card config lets you write `light.example_lamp: light` or a full `{effect, params}`. */
 export const normalizeBindings = (b = {}) =>
   Object.fromEntries(Object.entries(b).map(([k, v]) => [k, typeof v === 'string' ? { effect: v } : v]));
+
+/** The room a plan point [x, y] (cm) is in: the room whose rect holds it, else the nearest one (a lamp on a wall). */
+export function roomOf([x, y], rooms) {
+  const d = ({ rect: [x0, y0, w, h] }) => Math.hypot(Math.max(x0 - x, 0, x - x0 - w), Math.max(y0 - y, 0, y - y0 - h));
+  return rooms.reduce((best, r) => (!best || d(r) < d(best) ? r : best), null)?.name ?? null;
+}
+
+/** A group of lights as one: on when any is on, brightness = mean of the lit ones, how many answer at all. */
+export function groupModel(effects) {
+  const live = effects.filter((fx) => fx && fx.available !== false), lit = live.filter((fx) => fx.on);
+  const brightness = lit.length ? Math.round(lit.reduce((s, fx) => s + (fx.intensity ?? 1), 0) / lit.length * 100) : 0;
+  return { on: lit.length > 0, brightness, count: effects.length, lit: lit.length, available: live.length };
+}
+
+/**
+ * A scene -> the calls that play it. Either a Home Assistant scene ({entity}) or the lights it sets ({lights: {entity: false | turn_on params}}),
+ * which needs no scene in Home Assistant. `all off` is {off: true} over every bound light.
+ */
+export function sceneCalls(scene, lights) {
+  if (scene.entity) return [[scene.entity, 'turn_on', {}]];
+  if (scene.off) return lights.map((e) => [e, 'turn_off', {}]);
+  return Object.entries(scene.lights ?? {}).map(([e, p]) => (p ? [e, 'turn_on', p] : [e, 'turn_off', {}]));
+}
+
+/** UI strings; the language is the config's `lang` (the yaml's language), else the browser's, else English. */
+const STRINGS = {
+  en: { lights: (n, lit) => `${n} light${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} on` : ''}`, on: 'On', off: 'Off', brightness: 'Brightness', white: 'Warm ↔ cool white',
+    colour: 'Colour', hues: ['Red', 'Amber', 'Yellow', 'Green', 'Blue', 'Violet', 'Pink'], allOff: 'All off', time: 'Time of day', now: 'Back to now', close: 'Close', loading: 'Loading your home…', unavailable: 'Unavailable right now',
+    offline: 'Home Assistant is unreachable. Showing the last known state.', noReply: (n) => `${n} light${n > 1 ? 's' : ''} did not respond.`, retry: 'Try again',
+    camera: 'Camera', live: 'Live', still: 'Still image', streamError: 'The camera stream did not load.', motion: 'Motion', clear: 'Clear', startError: "Couldn't start the 3D view",
+    empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:' },
+  fr: { lights: (n, lit) => `${n} lumière${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} allumée${lit > 1 ? 's' : ''}` : ''}`, on: 'Allumé', off: 'Éteint', brightness: 'Luminosité',
+    white: 'Blanc chaud ↔ froid', colour: 'Couleur', hues: ['Rouge', 'Ambre', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose'], allOff: 'Tout éteindre', time: 'Heure du jour', now: 'Revenir à maintenant', close: 'Fermer',
+    loading: 'Chargement du logement…', unavailable: 'Indisponible pour le moment', offline: 'Home Assistant est injoignable. Dernier état connu affiché.',
+    noReply: (n) => `${n} lumière${n > 1 ? 's n’ont' : ' n’a'} pas répondu.`, retry: 'Réessayer', camera: 'Caméra', live: 'Direct', still: 'Image fixe',
+    streamError: 'Le flux de la caméra ne s’est pas chargé.', motion: 'Mouvement', clear: 'Calme', startError: 'La vue 3D n’a pas pu démarrer',
+    empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :' },
+};
+export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;

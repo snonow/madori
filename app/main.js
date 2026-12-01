@@ -1,6 +1,7 @@
 // Standalone page, the lab. With no address it shows the sample flat on the in-memory source (./sample-flat.glb, or ?glb=; ?demo forces it);
 // ?hass=<url> (remembered) connects to Home Assistant with OAuth, ?connect asks for the address.
-// Real setups put their config in ./madori.json next to this page: {glb, bindings, scenes, views}.
+// Real setups put their config in ./madori.json next to this page: {glb, lang, bindings, scenes, views, exterior}. ?place: tap your flat on the block
+// (docs/exterior.md); ?intro: the street flight first.
 import '../card/src/madori-view.js';
 import { createRegistry } from '../sources/core.js';
 import { createMock } from '../sources/mock.js';
@@ -21,9 +22,11 @@ view.addEventListener('madori-ready', (e) => {
   window.madoriReady = true;
 });
 
-function mount(config, source) {
+function mount(config, source, assetUrl) {
   config.bindings = normalizeBindings(config.bindings);
+  Object.assign(config, { place: q.has('place'), intro: q.has('intro') || config.intro });
   view.config = config;
+  if (assetUrl) view.assetUrl = assetUrl;
   view.registry = createRegistry([source], config.bindings);
   document.body.append(view);
   view.updateComplete.then(() => document.getElementById('poster')?.remove());
@@ -33,24 +36,32 @@ function mount(config, source) {
 // and you press Connect. The address is remembered only after the login worked, and a remembered one connects at once.
 const stored = localStorage.getItem('madori.hass'), fromUrl = q.get('hass'), callback = q.has('auth_callback');
 if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // the public lab: no Home Assistant address given, so the sample flat
-  // the sample flat (examples/sample-flat.yaml): four lamps, and scenes that set them
+  // the sample flat (examples/sample-flat.yaml): four lamps, a camera (its stream is the poster, a still) and a motion sensor that comes and goes
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
-  const evening = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90) };
-  const bright = Object.fromEntries(Object.keys(evening).map((id) => [id, on(4000, 100)]));
-  const scenes = { 'scene.example_evening': evening, 'scene.example_bright': bright };
-  const mock = createMock({ ...evening, ...Object.fromEntries(Object.keys(scenes).map((id) => [id, { state: 'off', attributes: {} }])) });
-  const source = { ...mock, act: (id, action, params) => scenes[id]
-    ? Promise.all(Object.entries(scenes[id]).map(([l, t]) => mock.set(l, t.state, t.attributes))) : mock.act(id, action, params) };
+  const poster = document.getElementById('poster')?.src; // painted by the html before any script runs
+  const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90) };
+  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } } });
+  let moving = true; // a fixed ?time= is a fixed picture (the visual test): the sensor stays on
+  if (!q.has('time')) setInterval(() => mock.set('binary_sensor.example_bedroom_motion', (moving = !moving) ? 'on' : 'off'), 6000);
+  const named = (id) => ({ effect: 'light', params: { name: id.replace('light.example_', '').replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) } });
+  const warm = (pct, kelvin = 2400) => ({ brightness_pct: pct, color_temp_kelvin: kelvin });
   mount({
     glb: samePath(q.get('glb'), './sample-flat.glb'),
-    poster: document.getElementById('poster')?.src, // painted by the html before any script runs
+    poster,
     // the sample flat sits on the 4th floor of a building facing Place Bellecour, Lyon (exterior.glb, open data): its window wall (y = 0) faces south
     exterior: { glb: q.has('noext') ? undefined : samePath(q.get('ext'), './exterior.glb'), offset: [-600, -8320], floor: 12, rotation: 0, attribution: '© OpenStreetMap contributors (ODbL) · IGN data, Licence Ouverte Etalab 2.0', lat: 45.7578, lon: 4.832, time: q.get('time') ?? undefined },
-    intro: !(q.has('view') || q.has('cam') || q.has('nointro')),
     quality: { low: q.has('low') ? q.get('low') === '1' : undefined, post: q.has('post') ? q.get('post') === '1' : undefined, pixelRatio: +q.get('dpr') || undefined },
-    bindings: Object.fromEntries(Object.keys(evening).map((id) => [id, { effect: 'light', params: { name: id.replace('light.example_', '').replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) } }])),
-    scenes: [{ name: 'Evening', entity: 'scene.example_evening' }, { name: 'Bright', entity: 'scene.example_bright' }],
-  }, source);
+    bindings: {
+      ...Object.fromEntries(Object.keys(lamps).map((id) => [id, named(id)])),
+      'camera.example_living': { effect: 'camera', params: { name: 'Living room', at: [20, 285, 220], look: [300, 40], fov: 80, range: 420 } },
+      'binary_sensor.example_bedroom_motion': { effect: 'presence', params: { name: 'Bedroom motion', at: [20, 535, 220], look: [400, 330], fov: 100, range: 420 } },
+    },
+    scenes: [
+      { name: 'Evening', lights: { 'light.example_living_ceiling': warm(45, 2700), 'light.example_living_floor': warm(80), 'light.example_kitchen_spot': false, 'light.example_bedside': warm(60) } },
+      { name: 'Cinema', lights: { 'light.example_living_ceiling': false, 'light.example_living_floor': warm(15, 2200), 'light.example_kitchen_spot': false, 'light.example_bedside': false } },
+      { name: 'Bright', lights: Object.fromEntries(Object.keys(lamps).map((id) => [id, warm(100, 4000)])) },
+    ],
+  }, mock);
 } else {
   document.getElementById('poster')?.remove();
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
@@ -61,7 +72,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // 
     .then(async (config) => {
       const auth = await getAuth({ hassUrl }); // goes to the Home Assistant login, or comes back from it
       localStorage.setItem('madori.hass', auth.data.hassUrl);
-      mount(config, haSource({ auth }));
+      mount(config, haSource({ auth }), (path) => new URL(path, auth.data.hassUrl).href);
     }).catch(say);
   const origin = fromUrl && fromUrl !== stored ? hassOrigin(fromUrl) : null;
   if (callback || stored) connect(callback ? undefined : stored);

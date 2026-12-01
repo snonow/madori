@@ -17,13 +17,21 @@
 type: custom:madori-card
 glb: /local/home.glb
 height: 480px
+lang: fr            # optional: the language of the labels, as your room names (en, fr); default Home Assistant's
 bindings:
   light.living_room_ceiling: light
   light.bedside:
     effect: light
     params: {name: Bedside}
+  camera.living_room:  # a camera: its icon at `at`, its field of view on the floor; a tap opens its stream
+    effect: camera
+    params: {name: Living room, at: [380, 280, 230], look: [60, 40], fov: 80, range: 420}
+  binary_sensor.desk_motion:  # a motion sensor: its range on the floor, a pulsing dot while it sees motion
+    effect: presence
+    params: {name: Desk, at: [20, 530, 120], range: 300}
 scenes:
-  - {name: Evening, entity: scene.evening}
+  - {name: Evening, entity: scene.evening}               # a Home Assistant scene
+  - {name: Cinema, lights: {light.living_room_ceiling: false, light.bedside: {brightness_pct: 15, color_temp_kelvin: 2200}}}
 views:
   Terrace: {position: [0, 300, 160], target: [200, 100, 80]}
 quality: {low: false, post: true, pixelRatio: 2}
@@ -32,9 +40,11 @@ quality: {low: false, post: true, pixelRatio: 2}
 | Option | Required | Meaning |
 |---|---|---|
 | `glb` | yes | URL of the baked home. |
-| `bindings` | yes | `entity_id: effect`, or `entity_id: {effect, params}`. The key must equal the `entity` of a lamp in the YAML. |
-| `scenes` | no | Buttons. `entity` is any entity the card can `turn_on`, typically `scene.*`. |
-| `views` | no | Camera views merged over the ones baked into the GLB (`position`, `target` in cm, plan axes). Each view becomes a room button. |
+| `bindings` | yes | `entity_id: effect`, or `entity_id: {effect, params}`. For a light, the key must equal the `entity` of a lamp in the YAML. A `camera` or `presence` binding with `params.at` ([x, y] or [x, y, z] cm, plan axes) is drawn on the plan; `look` [x, y] and `fov` (deg) aim it, `range` (cm) sizes it. |
+| `scenes` | no | The dock's buttons, after **All off**. `entity`: anything the card can `turn_on`, typically `scene.*`; or `lights`: `{entity: false}` turns it off, `{entity: {brightness_pct, color_temp_kelvin, hs_color}}` turns it on so (no scene needed in Home Assistant). |
+| `lang` | no | Language of the labels (`en`, `fr`). Default: Home Assistant's, else English. Room names come from the YAML. |
+| `intro` | no | `true`: open with the flight from the street (needs an exterior). Default off. |
+| `views` | no | Camera views merged over the ones baked into the GLB (`position`, `target` in cm, plan axes), for links (`?view=`). |
 | `height` | no | CSS height of the card. Default `480px`. |
 | `quality` | no | `low` (no post-processing, smaller pixel ratio; default is automatic: touch devices and 4 GB or less), `post` (post-processing), `pixelRatio`. |
 
@@ -43,20 +53,33 @@ built from the entity id (`light.living_room_ceiling` gives "Living room ceiling
 
 ## Effects
 
-`sources/core.js` knows `light`, `glow`, `tint`, `label` and `presence`. The card only draws `light` today: the lamp
-brightness, colour (colour temperature, `rgb_color` or `hs_color`) follow the entity. The others are computed but not
-displayed yet.
+`sources/core.js` knows `light`, `glow`, `tint`, `label`, `presence` and `camera`. The card draws:
+
+| Device | In the scene | Tap |
+|---|---|---|
+| `light` | Its baked light, brightness and colour (colour temperature, `rgb_color`, `hs_color`) following the entity; a dot at the lamp | That lamp's sheet |
+| `camera` | An icon at `at`, its field of view as a soft cool sector on the floor | A sheet with its stream (Home Assistant's camera proxy, MJPEG) |
+| `presence` (motion) | Its range as a soft warm sector on the floor, brighter while it sees motion; a dot that pulses then | - |
+
+Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain sensors (`label`). An entity that is
+`unavailable` or `unknown` shows as a dashed dot and its sheet says so.
 
 ## Using it
 
-- Tap a lamp or its dot: a sheet with on/off, brightness, colour temperature (2000 to 6500 K) and hue.
-  Commands go through `light.turn_on` / `turn_off` and are applied optimistically; a failed call rolls back and shows a toast.
-- The room buttons fly the camera; with `prefers-reduced-motion` the camera jumps.
-- The view opens on a dollhouse overview: the ceiling is off and the walls between you and the rooms are cut down to 1 m.
-  Tap a room to zoom to it, tap outside the flat to go back to the overview. Drag to orbit.
-- With `exterior.lat`/`lon` the sky follows the sun (blue by day, a dusk gradient at sunset) and the flat turns dark after
-  sunset, lit by its lamps. Without them the view stays at dusk.
-- Empty, loading and error states are shown in the card; "Try again" restarts the viewer.
+- The view opens on the whole flat, framed to fill the screen above the dock (portrait or landscape). The ceiling is off and the
+  walls between you and the rooms are cut down to 1 m. Drag to orbit, pinch to zoom: the camera stays above the floor, out of the
+  walls and on the flat.
+- **Tap a room**: it is tinted, the camera eases to it and a sheet drives all its lights at once: on/off, brightness, warm to cool
+  white, and colour swatches. The lights of a room are the bound lamps inside its `rect` (a lamp on a wall goes to the nearest room).
+- **Tap a lamp dot**: the same sheet for that lamp only; its room name at the top goes back to the whole room.
+- **Tap a camera**: its stream. Tap outside the flat, press Escape, × or swipe the sheet down: back to the overview.
+- **The dock** (overview): the time of day (with `exterior.lat`/`lon`: it starts at the real time and moves the sun, the sky and
+  the daylight in the flat; the time label goes back to now), **All off** and your scenes.
+- Commands go through `light.turn_on` / `turn_off`. The 3D answers at once; sliders send after 120 ms of quiet. Home Assistant gets
+  an optimistic state that rolls back if the call fails, with a message saying how many lights did not respond.
+- States: loading (with progress), start error (with **Try again**), no lights bound, Home Assistant unreachable (a banner; the
+  last known state stays), entity unavailable, camera stream error (with **Try again**).
+- With `prefers-reduced-motion` the camera jumps instead of flying.
 
 ## Authentication
 
@@ -74,9 +97,9 @@ The e2e test runs the lab page under this policy as a `<meta>` CSP. The lab page
 ## Standalone lab page
 
 `npm run build:app` in `card/` writes one file, `app/dist/index.html`. Next to a `sample-flat.glb` it runs the demo
-(`?demo`, also the default). Query parameters: `?view=Name` (`Overview` or a room name), `?cam=x,y,z,tx,ty,tz` (cm), `?time=<ISO>` (fixed sun), `?noext`, `?debug` (raw light panel),
+(`?demo`, also the default). Query parameters: `?view=Name` (`Overview` or a room name), `?cam=x,y,z,tx,ty,tz` (cm), `?time=<ISO>` (fixed sun), `?noext`, `?intro`, `?place` (pick your flat on the block, see [exterior.md](exterior.md#picking-your-flat-on-the-block)), `?debug` (raw light panel),
 `?glb=<path>` (a same-origin relative path only; anything else is ignored), `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
 
 `?hass=<url>` connects to a Home Assistant over its OAuth login; the page then needs a `madori.json` next to it
-(`{glb, bindings, scenes, views}`). An address in the link is only shown with a "Connect to <host>" button, never followed on its own;
+(`{glb, lang, bindings, scenes, views, exterior}`). An address in the link is only shown with a "Connect to <host>" button, never followed on its own;
 it is remembered in `localStorage` (`madori.hass`) after the login worked, and a remembered address connects at once.

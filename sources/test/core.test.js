@@ -22,7 +22,7 @@ test('hs to rgb', () => {
 
 test('light effect', () => {
   const L = { effect: 'light' };
-  assert.deepEqual(effectFor({ id: 'light.example_a', state: 'off', attributes: {} }, L), { on: false, intensity: 0, rgb: [1, 1, 1] });
+  assert.deepEqual(effectFor({ id: 'light.example_a', state: 'off', attributes: {} }, L), { on: false, intensity: 0, rgb: [1, 1, 1], available: true });
   assert.equal(effectFor({ id: 'x', state: 'on', attributes: {} }, L).intensity, 1);
   assert.equal(effectFor({ id: 'x', state: 'on', attributes: { brightness: 51 } }, L).intensity, 0.2);
   close(effectFor({ id: 'x', state: 'on', attributes: { rgb_color: [255, 0, 51] } }, L).rgb, [1, 0, 0.2]);
@@ -33,9 +33,12 @@ test('light effect', () => {
 
 test('sensor effects', () => {
   const motion = { id: 'binary_sensor.example_motion', state: 'on', attributes: {} };
-  assert.deepEqual(effectFor(motion, { effect: 'presence' }), { present: true });
-  assert.deepEqual(effectFor(motion, { effect: 'glow', params: { rgb: [0, 1, 0] } }), { on: true, intensity: 1, rgb: [0, 1, 0] });
-  assert.deepEqual(effectFor({ id: 's', state: '21.5', attributes: { unit_of_measurement: '°C' } }, { effect: 'label' }), { text: '21.5 °C' });
+  assert.deepEqual(effectFor(motion, { effect: 'presence' }), { present: true, available: true });
+  assert.deepEqual(effectFor(motion, { effect: 'glow', params: { rgb: [0, 1, 0] } }), { on: true, intensity: 1, rgb: [0, 1, 0], available: true });
+  assert.deepEqual(effectFor({ id: 's', state: '21.5', attributes: { unit_of_measurement: '°C' } }, { effect: 'label' }), { text: '21.5 °C', available: true });
+  assert.equal(effectFor({ id: 'l', state: 'unavailable', attributes: {} }, { effect: 'light' }).available, false);
+  assert.deepEqual(effectFor({ id: 'camera.example', state: 'idle', attributes: { entity_picture: '/api/camera_proxy/camera.example?token=t' } }, { effect: 'camera' }),
+    { picture: '/api/camera_proxy/camera.example?token=t', available: true });
   assert.throws(() => effectFor(motion, { effect: 'nope' }));
 });
 

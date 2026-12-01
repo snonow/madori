@@ -13,7 +13,8 @@ class MadoriCard extends HTMLElement {
     if (this._view) return; // the websocket connection is stable; state arrives through subscribe
     const view = (this._view = document.createElement('madori-view'));
     view.style.height = this._config.height ?? '480px';
-    view.config = this._config;
+    view.config = { lang: hass.language, ...this._config };
+    view.assetUrl = (path) => hass.hassUrl(path); // camera stills and streams through Home Assistant's camera proxy
     view.registry = createRegistry([haSource({ connection: hass.connection })], this._config.bindings);
     this.append(view);
   }

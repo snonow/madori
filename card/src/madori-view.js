@@ -1,29 +1,54 @@
 import { LitElement, html, css, nothing } from 'lit';
-import { boundLamps, actionFor, mergeEffects, viewStatus, sheetModel, hotspotStyle, rgbCss, flightMs, KELVIN } from './logic.js';
+import { boundLamps, actionFor, mergeEffects, viewStatus, hotspotStyle, rgbCss, flightMs, KELVIN, roomOf, groupModel, sceneCalls, strings } from './logic.js';
+import { kelvinToRgb, hsToRgb } from '../../sources/core.js';
+import { sunPosition } from '../../exterior/sun.js';
 import { createViewer as engineViewer } from '../../engine/src/viewer.js';
 
 const name = (entity, b) => b?.params?.name ?? entity.split('.')[1].replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const SWATCHES = [0, 28, 55, 140, 205, 265, 320]; // hues: red, amber, yellow, green, sky, violet, pink
+const minutesNow = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const atMinutes = (m) => { const d = new Date(); d.setHours(0, m, 0, 0); return d; };
+const hhmm = (m, lang) => new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit' }).format(atMinutes(m));
+const ICON = {
+  sun: html`<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>`,
+  camera: html`<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="2.5"/><path d="M16 11l5-3v8l-5-3z"/></svg>`,
+  back: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>`,
+};
 
 /**
  * <madori-view> props:
- *   config   {glb, quality?, bindings:{entity:{effect}}, scenes:[{name, entity}], views?, stub?,
- *            poster? (image url, shown blurred until the first frame), exterior? (engine options, see viewer.js), intro? (false: no street flight), exterior.attribution? (text shown while the exterior is on screen: open data must credit its source)}
+ *   config   {glb, quality?, lang?, bindings:{entity:{effect, params}}, scenes:[{name, entity} | {name, lights: {entity: false | turn_on params}}], views?, stub?,
+ *            poster? (image url, shown blurred until the first frame), exterior? (engine options, see viewer.js), intro? (true: the street flight first),
+ *            exterior.attribution? (text shown while the exterior is on screen: open data must credit its source), place? (true: a tap moves the flat on
+ *            the block and shows the `offset` to copy)}
+ *            A camera is a binding {effect: camera, params: {at: [x, y, z], look: [x, y], fov, range}}, a motion sensor {effect: presence, params: {at, range}}.
  *   registry createRegistry(...) result
+ *   assetUrl (path) => url of a Home Assistant path (camera stills); defaults to the path itself
  *   createViewer  viewer factory; defaults to the real engine (stub-viewer.js is a stand-in for unit tests)
- * Fires `madori-ready` ({detail: viewer}) once the scene is up.
+ * Rooms are the main unit: a tap on a room selects it and its sheet drives all its lights; a lamp dot drives that lamp; an empty tap, Escape or a
+ * swipe down goes back to the overview, where one dock holds the time of day, all off and the scenes. Fires `madori-ready` ({detail: viewer}).
  */
 export class MadoriView extends LitElement {
   static properties = {
-    config: { attribute: false }, registry: { attribute: false }, createViewer: { attribute: false },
-    _viewer: { state: true }, _error: { state: true }, _fx: { state: true }, _revealed: { state: true }, _ext: { state: true }, _progress: { state: true }, _k: { state: true }, _h: { state: true },
-    _open: { state: true }, _view: { state: true }, _toast: { state: true }, _busy: { state: true },
+    config: { attribute: false }, registry: { attribute: false }, createViewer: { attribute: false }, assetUrl: { attribute: false },
+    _viewer: { state: true }, _error: { state: true }, _fx: { state: true }, _revealed: { state: true }, _ext: { state: true }, _progress: { state: true },
+    _sel: { state: true }, _toast: { state: true }, _busy: { state: true }, _k: { state: true }, _min: { state: true }, _live: { state: true },
+    _online: { state: true }, _cam: { state: true },
   };
 
-  constructor() { super(); this._fx = {}; this._busy = new Set(); this._timers = {}; this._k = 3000; this._h = 30; }
+  constructor() { super(); this._fx = {}; this._busy = new Set(); this._timers = {}; this._k = 3000; this._live = true; this._min = minutesNow(); this._online = true; }
 
-  connectedCallback() { super.connectedCallback(); this.updateComplete.then(() => this._start()); }
-  disconnectedCallback() { super.disconnectedCallback(); this._stop(); }
+  connectedCallback() {
+    super.connectedCallback();
+    this.updateComplete.then(() => this._start());
+    this._ro = new ResizeObserver(() => { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => this._frame(0)); });
+    this._ro.observe(this);
+    this._clock = setInterval(() => { if (this._live) this._min = minutesNow(); }, 60000);
+  }
+  disconnectedCallback() { super.disconnectedCallback(); this._stop(); this._ro?.disconnect(); clearInterval(this._clock); }
+
+  get _t() { return strings(this.config?.lang ?? navigator.language); }
 
   async _start() {
     this._stop();
@@ -33,182 +58,340 @@ export class MadoriView extends LitElement {
       const viewer = await make({ canvas: this.renderRoot.querySelector('canvas'), glbUrl: this.config.glb, quality: this.config.quality, exterior: this.config.exterior, stub: this.config.stub, onProgress: (p) => (this._progress = p) });
       viewer.onContextLost?.((e) => { this._error = e; });
       this._offRender = viewer.onRender(() => this._follow());
+      const areas = Object.fromEntries(this._devices.map((d) => [d.entity, viewer.addArea?.({ at: d.at, range: d.range, look: d.look, fov: d.fov, rgb: d.kind === 'camera' ? [0.55, 0.75, 1] : [1, 0.7, 0.3] })]));
       this._offReg = this.registry.subscribe((effects) => {
         for (const [entity, fx] of Object.entries(effects)) {
           for (const l of viewer.lamps) if (l.entity === entity) viewer.setLight(l.id, fx);
+          areas[entity]?.set(!!fx.present);
         }
         this._fx = mergeEffects(this._fx, effects);
       });
+      this._offStatus = this.registry.onStatus?.((s) => (this._online = s !== 'offline'));
       Object.assign((viewer.views ??= {}), this.config.views);
       this._viewer = viewer;
-      this._view = this._rooms(viewer)[0];
+      this._gradient = this._dayGradient();
+      const fixed = this.config.exterior?.time && new Date(this.config.exterior.time); // a fixed sun (links, tests): the clock shows it
+      if (fixed) { this._live = false; this._min = fixed.getHours() * 60 + fixed.getMinutes(); }
+      await this.updateComplete;
+      this._frame(0); // before madori-ready: a page's own ?view= or ?cam= comes after
       this.dispatchEvent(new CustomEvent('madori-ready', { detail: viewer }));
       viewer.exteriorReady?.then((ok) => { if (this._viewer === viewer) this._ext = ok; });
-      // the room is drawn already; with an exterior the poster waits for it (8 s at most), then the camera starts in the street
-      const intro = this.config.exterior && this.config.intro !== false;
+      // the street flight is opt-in: the home is the point. With it, the poster waits for the exterior (8 s at most).
+      const intro = this.config.exterior && this.config.intro === true;
       if (intro) await Promise.race([viewer.exteriorReady, new Promise((r) => setTimeout(r, 8000))]);
       this._revealed = true;
-      if (intro && this._viewer === viewer) viewer.intro();
+      if (intro && this._viewer === viewer) await viewer.intro();
     } catch (e) { this._error = e; }
   }
 
-  // the engine's `default` view is the first named one: show rooms only
-  _rooms(viewer) {
-    const names = Object.keys(viewer?.views ?? {});
-    return names.length > 1 ? names.filter((n) => n !== 'default') : names;
-  }
-
-  _stop() { this._offReg?.(); this._offRender?.(); this._viewer?.dispose(); this._viewer = undefined; }
+  _stop() { this._offReg?.(); this._offRender?.(); this._offStatus?.(); this._viewer?.dispose(); this._viewer = undefined; }
 
   updated() { if (this._viewer) this._follow(); } // new hotspots start at the right place, not (0, 0)
 
+  // ---- what is on the plan
+  get _lamps() { return this._viewer ? boundLamps(this._viewer.lamps, this.config.bindings) : []; }
+  get _rooms() { return this._viewer?.rooms ?? []; }
+  get _devices() {
+    return Object.entries(this.config?.bindings ?? {}).filter(([, b]) => b.params?.at && (b.effect === 'camera' || b.effect === 'presence'))
+      .map(([entity, b]) => ({ entity, kind: b.effect === 'camera' ? 'camera' : 'motion', at: b.params.at, look: b.params.look, fov: b.params.fov ?? (b.effect === 'camera' ? 90 : 360), range: b.params.range ?? 300 }));
+  }
+  _roomOf(pos) { return roomOf(pos, this._rooms); }
+  /** Lamps the selection drives: one lamp, or every bound lamp of the room. */
+  get _selLamps() {
+    const s = this._sel;
+    if (s?.lamp) return this._lamps.filter((l) => l.id === s.lamp);
+    if (s?.room) return this._lamps.filter((l) => this._roomOf(l.position) === s.room);
+    return [];
+  }
+
   _follow() {
+    const v = this._viewer;
+    if (!v) return; // the engine draws while it starts
+    const at = new Map([...v.lamps.map((l) => ['l:' + l.id, l.position]), ...this._devices.map((d) => ['d:' + d.entity, [d.at[0], d.at[1], d.at[2] ?? 120]])]);
     for (const el of this.renderRoot.querySelectorAll('.hs')) {
-      const lamp = this._viewer.lamps.find((l) => l.id === el.dataset.id);
-      const s = hotspotStyle(this._viewer.project(lamp.position), 22);
+      const s = hotspotStyle(v.project(at.get(el.dataset.key)), 22);
       el.style.transform = `translate(${s.x}px,${s.y}px)`;
-      el.hidden = !s.visible || !this._revealed || !!this._viewer.flying;
+      el.hidden = !s.visible || !this._revealed || !!v.flying;
     }
   }
 
-  get _lamps() { return this._viewer ? boundLamps(this._viewer.lamps, this.config.bindings) : []; }
+  // ---- selection and camera
+  /** The part of the screen the dock or the sheet covers, kept clear when framing. */
+  _insets() {
+    const p = this.renderRoot.querySelector('.sheet, .dock'), w = this.clientWidth, i = { top: 16, right: 16, bottom: 16, left: 16 };
+    if (!p || !w) return i; // layout boxes, not the on-screen ones: the sheet may still be sliding in
+    const h = this.clientHeight; // a panel low on the screen keeps the bottom clear, one docked to the side (a phone on its side) the right
+    if (p.offsetTop > h * 0.3) i.bottom = h - p.offsetTop + 12; else i.right = w - p.offsetLeft + 12;
+    return i;
+  }
+  _frame(ms) {
+    const v = this._viewer;
+    if (!v?.focus || v.flying) return;
+    const room = this._sel?.room ?? (this._sel?.lamp ? this._roomOf(v.lamps.find((l) => l.id === this._sel.lamp).position) : this._sel?.device ? this._roomOf(this._devices.find((d) => d.entity === this._sel.device).at) : null);
+    v.highlight(room);
+    return v.focus(room, { insets: this._insets(), ms });
+  }
+  async _select(sel) {
+    this._sel = sel; this._cam = sel?.device ? 'loading' : undefined;
+    await this.updateComplete;
+    this._frame(flightMs(reduced()));
+    if (sel) this.renderRoot.querySelector('.sheet')?.focus({ preventScroll: true });
+  }
+  _back() { const from = this._sel; this._select(null).then(() => from?.lamp && this.renderRoot.querySelector(`.hs[data-key="l:${from.lamp}"]`)?.focus()); }
 
   _tap(e) {
     if (e.target !== e.currentTarget || Math.hypot(e.clientX - this._down?.[0], e.clientY - this._down?.[1]) > 6) return; // a drag orbits, it does not tap
-    const r = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top, id = this._viewer?.pick(x, y);
-    if (id) this._openLamp(id);
-    else if (this._viewer?.roomAt) this._fly(this._viewer.roomAt(x, y)); // a tap on a room zooms to it, off the rooms back to the overview
+    const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, v = this._viewer;
+    if (!v) return;
+    if (this.config.place && v.placeAt) { const o = v.placeAt(x, y); if (o) this._say(`${this._t.place}\n"offset": [${o.join(', ')}]`, 60000); return; }
+    const id = v.pick(x, y);
+    if (id && this._lamps.some((l) => l.id === id)) return this._select({ lamp: id });
+    const room = v.roomAt?.(x, y);
+    this._select(room && room !== 'Overview' ? { room } : null);
   }
 
-  _openLamp(id) { this._k = 3000; this._h = 30; this._open = this._viewer.lamps.find((l) => l.id === id); this.updateComplete.then(() => this.renderRoot.querySelector('.sheet')?.focus({ preventScroll: true })); }
-  _close() { const id = this._open?.id; this._open = undefined; this.updateComplete.then(() => this.renderRoot.querySelector(`.hs[data-id="${id}"]`)?.focus()); }
-
-  async _act(entity, ...args) {
-    try { await this.registry.act(entity, ...args); }
-    catch (e) { this._say(`Could not reach ${name(entity)}. ${e.message ?? ''}`); }
-  }
-  _say(msg) { this._toast = msg; clearTimeout(this._tt); this._tt = setTimeout(() => (this._toast = undefined), 4000); }
-
-  // sliders fire many events: debounce to the last value after 120 ms
-  _slide(kind, entity, value) {
-    const t = this._timers; clearTimeout(t[kind]);
-    t[kind] = setTimeout(() => this._act(entity, ...actionFor(kind, value)), 120);
-  }
-
-  async _scene(s) {
-    this._busy = new Set(this._busy).add(s.entity);
-    await this._act(s.entity, 'turn_on');
-    const next = new Set(this._busy); next.delete(s.entity); this._busy = next;
-  }
-
-  _fly(key) { this.go(key, flightMs(reduced())); }
-  /** Fly to a named view (a room); ms 0 jumps. */
+  /** Fly to a named view: a room (selected, with its sheet), 'Overview', or one of the yaml's views. ms 0 jumps. */
   go(key, ms = 0) {
-    if (!this._viewer?.views[key]) return;
-    this._view = key;
-    this._viewer.flyTo(this._viewer.views[key], ms);
+    const v = this._viewer;
+    if (!v || !key) return;
+    if (this._rooms.some((r) => r.name === key)) { this._sel = { room: key }; this.updateComplete.then(() => this._frame(ms)); } else if (key === 'Overview') { this._sel = null; this.updateComplete.then(() => this._frame(ms)); } else if (v.views[key]) v.flyTo(v.views[key], ms);
+  }
+
+  // ---- actions: the 3D answers at once (optimistic), Home Assistant is told after 120 ms of quiet; a failed call comes back as the old state
+  _say(msg, ms = 4000) { this._toast = msg; clearTimeout(this._tt); this._tt = setTimeout(() => (this._toast = undefined), ms); }
+  async _send(calls) {
+    const res = await Promise.allSettled(calls.map(async ([e, ...a]) => this.registry.act(e, ...a)));
+    const bad = res.filter((r) => r.status === 'rejected').length;
+    if (bad) this._say(this._t.noReply(bad));
+  }
+  _preview(lamps, patch) {
+    const fx = { ...this._fx };
+    for (const l of lamps) { fx[l.entity] = { ...fx[l.entity], ...patch }; this._viewer.setLight(l.id, fx[l.entity]); }
+    this._fx = fx;
+  }
+  _set(kind, value) {
+    const lamps = this._selLamps.filter((l) => this._fx[l.entity]?.available !== false);
+    if (kind === 'on' || kind === 'off') {
+      this._preview(lamps, kind === 'on' ? { on: true, intensity: 1 } : { on: false, intensity: 0 });
+      return this._send(lamps.map((l) => [l.entity, ...actionFor(kind)]));
+    }
+    this._preview(lamps, { on: true, ...(kind === 'brightness' ? { intensity: value / 100 } : { rgb: kind === 'kelvin' ? kelvinToRgb(value) : hsToRgb([value, 100]) }) });
+    const t = this._timers; clearTimeout(t[kind]);
+    t[kind] = setTimeout(() => this._send(lamps.map((l) => [l.entity, ...actionFor(kind, value)])), kind === 'hue' ? 0 : 120);
+  }
+  async _scene(s, key) {
+    this._busy = new Set(this._busy).add(key);
+    await this._send(sceneCalls(s, this._lamps.map((l) => l.entity)));
+    const next = new Set(this._busy); next.delete(key); this._busy = next;
+  }
+
+  // ---- time of day
+  _dayGradient() { // the slider's track is the day itself: night, dawn, day, dusk at the right hours for this place
+    const { lat, lon } = this.config.exterior ?? {};
+    if (lat == null) return '';
+    const stops = Array.from({ length: 25 }, (_, h) => {
+      const el = sunPosition(atMinutes(h * 60), lat, lon).elevation;
+      return `${el < -6 ? '#1d2440' : el < 0 ? '#5d5476' : el < 8 ? '#f2a86a' : '#a9cdf0'} ${(h / 24 * 100).toFixed(1)}%`;
+    });
+    return `linear-gradient(90deg, ${stops.join(', ')})`;
+  }
+  _time(m) {
+    this._live = m == null; this._min = m ?? minutesNow();
+    this._viewer?.setTime(this._live ? null : atMinutes(this._min));
   }
 
   render() {
-    const { status, message } = viewStatus({ viewer: this._viewer, error: this._error, lamps: this._lamps });
-    const scenes = this.config?.scenes ?? [];
-    const views = this._rooms(this._viewer);
+    const t = this._t, { status, message } = viewStatus({ viewer: this._viewer, error: this._error, lamps: this._lamps });
     return html`
       <canvas @pointerdown=${(e) => (this._down = [e.clientX, e.clientY])} @pointerup=${this._tap}></canvas>
       ${this.config?.poster && status !== 'error' ? html`<img class="poster" ?data-gone=${this._revealed} src=${this.config.poster} alt="" aria-hidden="true">` : nothing}
-      ${status === 'loading' ? html`<div class="state" role="status"><div class="spin"></div>Loading your home${this._progress > 0 && this._progress < 1 ? ` ${Math.round(this._progress * 100)}%` : '…'}</div>` : nothing}
-      ${status === 'error' ? html`<div class="state" role="alert"><b>Couldn't start the 3D view</b><span>${message}</span><button class="pill" @click=${() => this._start()}>Try again</button></div>` : nothing}
-      ${status === 'empty' ? html`<div class="state" role="status"><b>No lights are connected yet</b><span>Add a binding for each lamp in the card configuration.</span></div>` : nothing}
-      ${this._lamps.map((l) => {
-        const fx = this._fx[l.entity];
-        return html`<button class="hs" data-id=${l.id} data-on=${fx?.on ? 1 : 0} style="--c:${rgbCss(fx?.rgb)}"
-          aria-label="${name(l.entity, this.config.bindings[l.entity])}, ${fx?.on ? 'on' : fx ? 'off' : 'unavailable'}" aria-haspopup="dialog"
-          @click=${() => this._openLamp(l.id)}><i></i></button>`;
-      })}
-      ${views.length > 1 ? html`<nav class="glass rooms" aria-label="Rooms">${views.map((v) => html`
-        <button class="pill" aria-pressed=${v === this._view} @click=${() => this._fly(v)}>${v}</button>`)}</nav>` : nothing}
-      ${scenes.length ? html`<div class="glass scenes" role="group" aria-label="Scenes">${scenes.map((s) => html`
-        <button class="pill" ?disabled=${this._busy.has(s.entity)} @click=${() => this._scene(s)}>${s.name}</button>`)}</div>` : nothing}
+      ${status === 'loading' ? html`<div class="state" role="status"><div class="spin"></div>${t.loading}${this._progress > 0 && this._progress < 1 ? ` ${Math.round(this._progress * 100)} %` : ''}</div>` : nothing}
+      ${status === 'error' ? html`<div class="state" role="alert"><b>${t.startError}</b><span>${message}</span><button class="pill" @click=${() => this._start()}>${t.retry}</button></div>` : nothing}
+      ${status === 'empty' ? html`<div class="state" role="status"><b>${t.empty}</b><span>${t.emptyHint}</span></div>` : nothing}
+      ${status === 'ready' || status === 'empty' ? this._hotspots() : nothing}
+      ${status === 'ready' && !this._online ? html`<div class="banner glass" role="status">${t.offline}</div>` : nothing}
+      ${status === 'ready' ? (this._sel ? this._sheet() : this._dock()) : nothing}
       ${this._ext && this.config.exterior?.attribution ? html`<small class="attr">${this.config.exterior.attribution}</small>` : nothing}
-      ${this._open ? this._sheet() : nothing}
       ${this._toast ? html`<div class="toast glass" role="status">${this._toast}</div>` : nothing}`;
   }
 
+  _hotspots() {
+    const b = this.config.bindings, sel = new Set(this._selLamps.map((l) => l.id));
+    return html`${this._lamps.map((l) => {
+      const fx = this._fx[l.entity], state = fx?.available === false || !fx ? 'unavailable' : fx.on ? 'on' : 'off';
+      return html`<button class="hs lamp" data-key="l:${l.id}" data-state=${state} ?data-sel=${sel.has(l.id)} style="--c:${rgbCss(fx?.rgb)}"
+        aria-label="${name(l.entity, b[l.entity])}, ${state === 'on' ? this._t.on : state === 'off' ? this._t.off : this._t.unavailable}" aria-haspopup="dialog"
+        @click=${() => this._select({ lamp: l.id })}><i></i></button>`;
+    })}${this._devices.map((d) => {
+      const fx = this._fx[d.entity], n = name(d.entity, b[d.entity]);
+      return d.kind === 'camera'
+        ? html`<button class="hs cam" data-key="d:${d.entity}" ?data-off=${fx?.available === false} aria-label="${this._t.camera}, ${n}" aria-haspopup="dialog" @click=${() => this._select({ device: d.entity })}>${ICON.camera}</button>`
+        : html`<span class="hs motion" data-key="d:${d.entity}" ?data-on=${fx?.present} role="img" aria-label="${n}, ${fx?.present ? this._t.motion : this._t.clear}"><i></i></span>`;
+    })}`;
+  }
+
+  _dock() {
+    const t = this._t, v = this._viewer, scenes = this.config.scenes ?? [];
+    return html`<div class="dock glass" role="toolbar" aria-label="Home">
+      ${v.sunOn ? html`<div class="time">
+        <span class="ic">${ICON.sun}</span>
+        <input class="strip day" type="range" min="0" max="1435" step="5" aria-label=${t.time} aria-valuetext=${hhmm(this._min, this.config.lang)} style="--g:${this._gradient}"
+          .value=${String(this._min)} @input=${(e) => this._time(+e.target.value)}>
+        <button class="clock" ?data-live=${this._live} aria-label=${t.now} title=${t.now} @click=${() => this._time(null)}>${hhmm(this._min, this.config.lang)}</button>
+      </div>` : nothing}
+      <div class="scenes" role="group">
+        <button class="pill" ?disabled=${this._busy.has('off')} @click=${() => this._scene({ off: true }, 'off')}>${t.allOff}</button>
+        ${scenes.map((s, i) => html`<button class="pill" ?disabled=${this._busy.has(i)} @click=${() => this._scene(s, i)}>${s.name}</button>`)}
+      </div>
+    </div>`;
+  }
+
   _sheet() {
-    const e = this._open.entity, fx = this._fx[e], m = sheetModel(fx);
-    return html`
-      <div class="scrim" @click=${this._close}></div>
-      <section class="glass sheet" role="dialog" aria-label=${name(e, this.config.bindings[e])} tabindex="-1"
-        @keydown=${(ev) => ev.key === 'Escape' && this._close()}>
-        <header>
-          <h2>${name(e, this.config.bindings[e])}</h2>
-          <button class="pill" role="switch" aria-checked=${m.on} @click=${() => this._act(e, ...actionFor(m.on ? 'off' : 'on'))}>${m.on ? 'On' : 'Off'}</button>
-          <button class="x" aria-label="Close" @click=${this._close}>×</button>
-        </header>
-        ${fx ? html`
-        <label><span>Brightness <output>${m.brightness}%</output></span><input class="strip level" type="range" min="1" max="100" .value=${String(m.brightness || 50)} ?disabled=${!m.on}
-          @input=${(ev) => this._slide('brightness', e, ev.target.value)}></label>
-        <label><span>Colour temperature <output>${this._k} K</output></span><input class="strip kelvin" type="range" min=${KELVIN.min} max=${KELVIN.max} step="50" .value=${String(this._k)} ?disabled=${!m.on}
-          aria-valuetext="${this._k} kelvin" @input=${(ev) => { this._k = +ev.target.value; this._slide('kelvin', e, this._k); }}></label>
-        <label><span>Colour <i class="dot" style="background:hsl(${this._h} 100% 50%)"></i></span><input class="strip hue" type="range" min="0" max="360" .value=${String(this._h)} ?disabled=${!m.on}
-          @input=${(ev) => { this._h = +ev.target.value; this._slide('hue', e, this._h); }}></label>` : html`<p class="muted">This light is unavailable right now.</p>`}
-      </section>`;
+    const t = this._t, s = this._sel, b = this.config.bindings;
+    let title, sub, body, group;
+    if (s.device) {
+      const fx = this._fx[s.device], pic = fx?.picture, url = pic && (this.assetUrl ?? ((p) => p))(pic.replace('/api/camera_proxy/', '/api/camera_proxy_stream/'));
+      title = name(s.device, b[s.device]); sub = pic?.includes('/api/camera_proxy/') ? t.live : t.still;
+      body = fx?.available === false || !pic ? html`<p class="muted">${t.unavailable}</p>` : html`<div class="feed" data-state=${this._cam}>
+        <img width="16" height="9" src=${url + (this._camTry ? `${url.includes('?') ? '&' : '?'}r=${this._camTry}` : '')} alt=${title} @load=${() => (this._cam = 'ok')} @error=${() => (this._cam = 'error')}>
+        ${this._cam === 'loading' ? html`<div class="spin"></div>` : nothing}
+        ${this._cam === 'error' ? html`<div class="err" role="alert"><span>${t.streamError}</span><button class="pill" @click=${() => { this._camTry = Date.now(); this._cam = 'loading'; }}>${t.retry}</button></div>` : nothing}
+      </div>`;
+    } else {
+      const lamps = this._selLamps, m = (group = groupModel(lamps.map((l) => this._fx[l.entity]))), live = m.available > 0;
+      const room = s.room ?? this._roomOf(lamps[0]?.position ?? [0, 0]);
+      title = s.room ?? name(lamps[0]?.entity ?? '', b[lamps[0]?.entity]);
+      sub = s.lamp ? html`<button class="up" @click=${() => this._select({ room })}>${ICON.back}${room}</button>` : t.lights(m.count, m.lit);
+      body = !m.count ? nothing : !live ? html`<p class="muted">${t.unavailable}</p>` : html`
+        <label><span>${t.brightness} <output>${m.brightness} %</output></span><input class="strip level" type="range" min="1" max="100" .value=${String(m.brightness || 50)}
+          @input=${(e) => this._set('brightness', +e.target.value)}></label>
+        <label><span>${t.white}</span><input class="strip kelvin" type="range" min=${KELVIN.min} max=${KELVIN.max} step="50" .value=${String(this._k)}
+          aria-valuetext="${this._k} K" @input=${(e) => { this._k = +e.target.value; this._set('kelvin', this._k); }}></label>
+        <div class="swatches" role="group" aria-label=${t.colour}>${SWATCHES.map((h, i) => html`<button style="--s:hsl(${h} 90% 55%)" aria-label=${t.hues[i]} title=${t.hues[i]} @click=${() => this._set('hue', h)}></button>`)}</div>`;
+    }
+    const m = group, toggle = m?.available > 0;
+    return html`<section class="glass sheet" role="dialog" aria-label=${title} tabindex="-1" @keydown=${(e) => e.key === 'Escape' && this._back()}>
+      <header @pointerdown=${this._grab} @pointermove=${this._drag} @pointerup=${this._drop} @pointercancel=${this._drop}>
+        <i class="grabber" aria-hidden="true"></i>
+        <div class="title"><h2>${title}</h2><div class="sub">${sub}</div></div>
+        ${toggle ? html`<button class="switch" role="switch" aria-checked=${m.on} aria-label=${m.on ? t.on : t.off} @click=${() => this._set(m.on ? 'off' : 'on')}><i></i></button>` : nothing}
+        <button class="x" aria-label=${t.close} @click=${this._back}>×</button>
+      </header>
+      ${body}
+    </section>`;
+  }
+
+  // swipe the sheet down to close it: it follows the finger, a short flick or half a sheet dismisses
+  _grab(e) { if (e.target.closest('button')) return; this._g = { y: e.clientY, t: performance.now(), dy: 0 }; e.currentTarget.setPointerCapture(e.pointerId); }
+  _drag(e) {
+    if (!this._g) return;
+    this._g.dy = Math.max(0, e.clientY - this._g.y);
+    const s = this.renderRoot.querySelector('.sheet'); s.style.transition = 'none'; s.style.translate = `0 ${this._g.dy}px`;
+  }
+  _drop() {
+    const g = this._g; this._g = null;
+    if (!g) return;
+    const s = this.renderRoot.querySelector('.sheet'); s.style.transition = ''; s.style.translate = '';
+    if (g.dy > 90 || g.dy / (performance.now() - g.t) > 0.6) this._back();
   }
 
   static styles = css`
     :host { display: block; position: relative; overflow: hidden; min-height: 320px; height: 100%; background: #0b0d12; color: #f5f5f7;
-      font: 15px/1.4 system-ui, -apple-system, sans-serif; letter-spacing: 0; touch-action: manipulation; }
+      font: 15px/1.4 system-ui, -apple-system, sans-serif; letter-spacing: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
     canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-    .glass { background: rgba(28,30,38,.55); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
-      border: 1px solid rgba(255,255,255,.1); border-top-color: rgba(255,255,255,.22); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+    .glass { background: rgba(26,28,36,.62); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255,255,255,.1); border-top-color: rgba(255,255,255,.22); box-shadow: 0 12px 40px rgba(0,0,0,.4); }
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .glass { background: #1c1e26; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: #fff6; } }
-    button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+    button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
     :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
-    .pill { min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0; background: rgba(255,255,255,.08); transition: transform 100ms ease-out, background 150ms; }
-    .pill:active { transform: scale(.96); background: rgba(255,255,255,.18); }
-    .pill[aria-pressed=true], .pill[aria-checked=true] { background: #f5f5f7; color: #111; }
-    .pill:disabled { opacity: .5; cursor: progress; }
-    .rooms, .scenes { position: absolute; display: flex; gap: 6px; padding: 6px; border-radius: 999px; max-width: calc(100% - 32px); overflow-x: auto; scrollbar-width: none; }
-    .rooms { top: 16px; left: 16px; } .scenes { bottom: 16px; left: 50%; transform: translateX(-50%); }
-    .hs { position: absolute; left: 0; top: 0; width: 44px; height: 44px; border: 0; padding: 0; background: none; will-change: transform; }
+    svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .pill { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: rgba(255,255,255,.1); white-space: nowrap; flex: none;
+      transition: transform 100ms ease-out, background 150ms; }
+    .pill:active { transform: scale(.96); background: rgba(255,255,255,.2); }
+    @media (hover: hover) { .pill:hover, .x:hover { background: rgba(255,255,255,.16); } .lamp:hover i { transform: scale(1.25); } }
+    .pill:disabled { opacity: .55; cursor: progress; }
+
+    /* hotspots: a 44 px target around a small dot */
+    .hs { position: absolute; left: 0; top: 0; width: 44px; height: 44px; border: 0; padding: 0; background: none; will-change: transform; display: grid; place-items: center; }
     .hs[hidden] { display: none; }
-    .hs i { display: block; margin: 12px; width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,.7); background: rgba(20,22,28,.6);
-      backdrop-filter: blur(8px); transition: transform 150ms, background 200ms, box-shadow 200ms; }
-    .hs[data-on="1"] i { background: var(--c); border-color: #fff; box-shadow: 0 0 18px var(--c); }
-    .hs:hover i, .hs:focus-visible i { transform: scale(1.25); } .hs:active i { transform: scale(.9); }
-    .scrim { position: absolute; inset: 0; background: rgba(0,0,0,.25); animation: fade 200ms; }
-    .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 440px); transform: translateX(-50%); padding: 20px 20px 28px; border-radius: 28px 28px 0 0;
-      display: grid; gap: 16px; animation: rise 320ms cubic-bezier(.2,.9,.3,1); outline: none; }
-    .sheet header { display: flex; align-items: center; gap: 10px; } h2 { flex: 1; margin: 0; font-size: 20px; letter-spacing: -.02em; }
-    .x { width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255,255,255,.08); font-size: 22px; }
-    label { display: grid; gap: 8px; font-size: 13px; letter-spacing: .01em; color: #c7c9d1; }
+    .lamp i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.75); background: rgba(20,22,28,.55); transition: transform 150ms, background 200ms, box-shadow 200ms; }
+    .lamp[data-state=on] i { background: var(--c); border-color: #fff; box-shadow: 0 0 14px var(--c); }
+    .lamp[data-state=unavailable] i { border-style: dashed; border-color: rgba(255,255,255,.45); background: none; }
+    .lamp[data-sel] i { transform: scale(1.3); }
+    .lamp:active i { transform: scale(.9); }
+    .cam { color: #fff; } .cam svg { width: 26px; height: 26px; padding: 5px; border-radius: 50%; background: rgba(30,60,110,.75); box-shadow: 0 2px 10px rgba(0,0,0,.4); }
+    .cam[data-off] svg { opacity: .5; }
+    .motion { pointer-events: none; } .motion i { width: 10px; height: 10px; border-radius: 50%; background: rgba(255,190,110,.5); }
+    .motion[data-on] i { background: #ffb45a; animation: pulse 1.6s ease-out infinite; }
+
+    /* the dock: the time of day, all off and the scenes */
+    .dock { position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(calc(100% - 24px), 460px);
+      box-sizing: border-box; padding: 8px; border-radius: 26px; display: grid; gap: 4px; }
+    .time { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; }
+    .ic { display: grid; color: #ffd27a; }
+    .clock { min-width: 64px; min-height: 44px; border: 0; background: none; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; padding: 0 6px; }
+    .clock:not([data-live])::after { content: ' ↺'; color: #8ab4ff; }
+    .scenes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; }
+    .scenes::-webkit-scrollbar { display: none; }
+
+    /* the sheet: one room, one lamp or one camera */
+    .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 460px); transform: translateX(-50%); box-sizing: border-box; max-height: 75%; overflow-y: auto;
+      padding: 6px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 28px 28px 0 0; display: grid; gap: 14px; outline: none; overscroll-behavior: contain;
+      animation: rise 380ms cubic-bezier(.2,.9,.3,1); transition: translate 300ms cubic-bezier(.2,.9,.3,1); }
+    .sheet header { display: flex; align-items: center; gap: 10px; padding-top: 16px; position: relative; touch-action: none; cursor: grab; }
+    .grabber { position: absolute; top: 2px; left: 50%; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: rgba(255,255,255,.3); }
+    .title { flex: 1; min-width: 0; } h2 { margin: 0; font-size: 21px; line-height: 1.2; letter-spacing: -.02em; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sub { color: #c7c9d1; font-size: 13px; margin-top: 2px; }
+    .up { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; padding: 6px 8px 6px 0; margin: -6px 0; color: #8ab4ff; font-size: 14px; }
+    .up svg { width: 16px; height: 16px; }
+    .x { width: 36px; height: 36px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); font-size: 20px; line-height: 1; flex: none; }
+    .switch { width: 54px; height: 32px; border: 0; padding: 2px; border-radius: 16px; background: rgba(255,255,255,.18); flex: none; transition: background 200ms; position: relative; }
+    .switch::before { content: ''; position: absolute; inset: -6px; } /* 44 px target */
+    .switch i { display: block; width: 28px; height: 28px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: transform 220ms cubic-bezier(.2,.9,.3,1); }
+    .switch[aria-checked=true] { background: #34c759; } .switch[aria-checked=true] i { transform: translateX(22px); }
+    label { display: grid; gap: 6px; font-size: 13px; letter-spacing: .01em; color: #c7c9d1; }
     label span { display: flex; justify-content: space-between; align-items: center; } output { color: #f5f5f7; font-variant-numeric: tabular-nums; }
-    .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #fff6; }
+    .swatches { display: flex; justify-content: space-between; gap: 4px; }
+    .swatches button { width: 44px; height: 44px; border: 0; padding: 0; border-radius: 50%; background: radial-gradient(circle, var(--s) 0 15px, transparent 16px); transition: transform 100ms; }
+    .swatches button:active { transform: scale(.9); }
+    .feed { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; display: grid; place-items: center; }
+    .feed img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .feed[data-state=error] img { visibility: hidden; }
+    .err { position: relative; display: grid; gap: 10px; justify-items: center; padding: 16px; text-align: center; color: #c7c9d1; }
+
     /* the track is the scale: a gradient you can read without a label */
-    .strip { -webkit-appearance: none; appearance: none; width: 100%; height: 28px; margin: 0; background: transparent; touch-action: pan-y; }
-    .strip::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: var(--g); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
-    .strip::-moz-range-track { height: 12px; border-radius: 6px; background: var(--g); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
-    .strip::-webkit-slider-thumb { -webkit-appearance: none; width: 28px; height: 28px; margin-top: -8px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
-    .strip::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
-    .strip:disabled { opacity: .35; }
+    .strip { -webkit-appearance: none; appearance: none; width: 100%; height: 32px; margin: 0; background: transparent; touch-action: pan-y; }
+    .strip::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--g); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+    .strip::-moz-range-track { height: 10px; border-radius: 5px; background: var(--g); box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+    .strip::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -8px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+    .strip::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 6px rgba(0,0,0,.5); }
+    .day { flex: 1; touch-action: pan-x; }
     .level { --g: linear-gradient(90deg, #3a3d48, #f5f5f7); }
-    .kelvin { --g: linear-gradient(90deg, #ff8a2b, #ffc58a 30%, #fff1e0 55%, #d6e4ff 78%, #9dbcff); }
-    .hue { --g: linear-gradient(90deg, hsl(0 100% 50%), hsl(60 100% 50%), hsl(120 100% 50%), hsl(180 100% 50%), hsl(240 100% 50%), hsl(300 100% 50%), hsl(360 100% 50%)); }
-    .attr { position: absolute; right: 12px; bottom: 4px; max-width: 40%; font-size: 10px; line-height: 1.3; text-align: right; color: rgba(255,255,255,.55); pointer-events: none; }
+    .kelvin { --g: linear-gradient(90deg, #ff9a3c, #ffc58a 30%, #fff1e0 55%, #d6e4ff 78%, #9dbcff); }
+
+    .attr { position: absolute; right: 12px; top: calc(6px + env(safe-area-inset-top)); max-width: 60%; font-size: 9px; line-height: 1.3; text-align: right; color: rgba(255,255,255,.5); pointer-events: none; }
     .poster { position: absolute; inset: -4%; width: 108%; height: 108%; object-fit: cover; filter: blur(18px) saturate(1.1); transition: opacity 500ms ease; }
     .poster[data-gone] { opacity: 0; pointer-events: none; }
     .state { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; text-align: center; padding: 24px; color: #c7c9d1; }
     .state b { color: #f5f5f7; font-size: 17px; }
     .spin { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff3; border-top-color: #fff; animation: spin 900ms linear infinite; }
-    .toast { position: absolute; top: 76px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 16px; max-width: calc(100% - 32px); }
+    .banner, .toast { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 10px 16px; border-radius: 16px; font-size: 14px; white-space: pre-wrap; }
+    .banner { top: calc(28px + env(safe-area-inset-top)); color: #ffd9a0; } .toast { top: calc(76px + env(safe-area-inset-top)); -webkit-user-select: text; user-select: text; }
     .muted { margin: 0; color: #c7c9d1; }
-    @keyframes rise { from { transform: translate(-50%, 40px); opacity: 0; } }
+
+    /* a phone on its side: the sheet docks to the right, the flat keeps the rest */
+    @media (orientation: landscape) and (max-height: 540px) {
+      .sheet { left: auto; right: 12px; top: 12px; bottom: 12px; transform: none; width: min(46%, 380px); max-height: none; border-radius: 24px; align-content: start;
+        padding-bottom: 16px; animation-name: slide; }
+      .grabber { display: none; }
+      .dock { left: auto; right: 12px; transform: none; width: min(46%, 380px); }
+    }
+    @keyframes rise { from { translate: 0 60px; opacity: 0; } }
+    @keyframes slide { from { translate: 40px 0; opacity: 0; } }
     @keyframes fade { from { opacity: 0; } } @keyframes spin { to { transform: rotate(1turn); } }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(255,180,90,.7); } 100% { box-shadow: 0 0 0 14px rgba(255,180,90,0); } }
     @media (prefers-reduced-motion: reduce) {
       * { transition: none !important; }
-      .poster { transition: none; }
-      .sheet { animation: fade 150ms; } .spin { animation-duration: 3s; }
+      .sheet { animation: fade 150ms; } .spin { animation-duration: 3s; } .motion[data-on] i { animation: none; box-shadow: 0 0 0 4px rgba(255,180,90,.4); }
     }`;
 }
 customElements.define('madori-view', MadoriView);

@@ -1,4 +1,5 @@
-// Headless check on the real engine: the lab page mounts, a hotspot tap opens the sheet, a brightness change reaches the lamp, a scene runs.
+// Headless check on the real engine at phone size: the overview fills the screen, a lamp's sheet, a room's sheet driving its lights, all off and a
+// scene, the camera sheet, the camera kept out of the walls; then the security checks.
 // Run under: flock /tmp/madori-browser.lock npm run test:e2e   (CHROME_PATH optional)
 import assert from 'node:assert/strict';
 import { start } from './serve.mjs';
@@ -6,29 +7,59 @@ import { start } from './serve.mjs';
 const { url, browser, close } = await start();
 let failed;
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(`${url}?demo`);
+  await page.goto(`${url}?demo&noext`);
+  const engine = (f, ...a) => page.evaluate(f, ...a);
 
-  const lamp = page.getByRole('button', { name: /Living floor, on/ });
+  const lamp = page.getByRole('button', { name: /Living floor, On/ });
   await lamp.waitFor({ timeout: 90000 });
   assert.equal(await page.getByRole('dialog').count(), 0, 'sheet starts closed');
-  assert.ok(await page.evaluate(() => window.madoriReady), 'engine is up');
+  assert.ok(await engine(() => window.madoriReady), 'engine is up');
 
+  // the overview fills the phone above the dock
+  const box = await engine(() => {
+    const ps = window.madori.rooms.flatMap(({ rect: [x, y, w, d] }) => [[x, y, 0], [x + w, y, 0], [x, y + d, 0], [x + w, y + d, 0]]).map((p) => window.madori.project(p));
+    return { w: Math.max(...ps.map((p) => p.x)) - Math.min(...ps.map((p) => p.x)), inside: ps.every((p) => p.x >= 0 && p.x <= 390 && p.y >= 0 && p.y <= 844) };
+  });
+  assert.ok(box.inside && box.w > 390 * 0.75, `the overview fills the screen (${JSON.stringify(box)})`);
+
+  // one lamp: its sheet, its switch
   await lamp.click();
   const sheet = page.getByRole('dialog', { name: 'Living floor' });
   await sheet.waitFor();
-
   await sheet.getByRole('switch').click();
-  await page.getByRole('button', { name: /Living floor, off/ }).waitFor();
-  assert.equal(await page.evaluate(() => window.madori.lights.find((l) => l.id === 'living_floor').on), false, 'the engine got the light off');
-
+  await page.getByRole('button', { name: /Living floor, Off/ }).waitFor();
+  assert.equal(await engine(() => window.madori.lights.find((l) => l.id === 'living_floor').on), false, 'the engine got the light off');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
 
-  await page.getByRole('button', { name: 'Bright' }).click(); // the scene turns the lamps back on
-  await page.getByRole('button', { name: /Living floor, on/ }).waitFor();
+  // a room: a tap on its floor selects it, the sheet drives its lights together
+  const k = await engine(() => { const r = window.madori.rooms.find((x) => x.name === 'Kitchen').rect; return window.madori.project([r[0] + r[2] / 2, r[1] + r[3] / 2, 0]); });
+  await page.touchscreen.tap(k.x, k.y);
+  const room = page.getByRole('dialog', { name: 'Kitchen' });
+  await room.waitFor();
+  assert.ok(await room.getByText('1 light').count(), 'the room counts its lights');
+  await room.getByRole('button', { name: 'Red' }).click();
+  await page.waitForFunction(() => { const c = window.madori.lights.find((l) => l.id === 'kitchen_spot').rgb; return c.r > 0.9 && c.g < 0.2; });
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
+
+  // the dock: all off, then a scene turns the lamps back on
+  await page.getByRole('button', { name: 'All off' }).click();
+  await page.waitForFunction(() => window.madori.lights.filter((l) => l.lamp).every((l) => !l.on));
+  await page.getByRole('button', { name: 'Bright' }).click();
+  await page.getByRole('button', { name: /Living floor, On/ }).waitFor();
+
+  // the camera: its stream sheet (the demo's still)
+  await page.getByRole('button', { name: /Camera, Living room/ }).click();
+  await page.getByRole('dialog', { name: 'Living room' }).locator('img').waitFor();
+  await page.keyboard.press('Escape');
+
+  // the camera cannot go into the walls: pushed inside the flat at knee height, it comes out above the walls
+  const cam = await engine(async () => { await window.madori.flyTo({ position: [300, 275, 60], target: [300, 400, 50] }, 0); return window.madori.camera.position; });
+  assert.ok(cam[2] > 250, `the camera rose above the walls (${cam})`);
   assert.deepEqual(errors, []);
 
   // security (docs/security-review.md): a lamp id from the glb is text, never markup (F2)

@@ -45,3 +45,18 @@ in the output directory, which is never committed. Keep it that way: Overpass an
 
 The exact position of a home is personal data. `fetch.py` reads `MADORI_LAT` and `MADORI_LON` from the environment or
 from a git-ignored `.env`, and the cache stays outside the repository. Do not commit an `exterior.glb`, a `meta.json` or a cache directory for a real home.
+
+## Picking your flat on the block
+
+`exterior.offset` says where the exterior's origin (the `lat`/`lon` it was fetched around) sits in your flat's plan, in cm; `floor`
+is your floor's height above the street (m) and `rotation` turns the plan to the map (degrees clockwise from north to your plan's
++y). A rough `lat`/`lon` puts the flat somewhere on the right block, rarely in the right unit. To fix it:
+
+1. Set `rotation` and `floor` first (the compass bearing your window wall faces, minus the facade's angle on the map if they differ).
+2. Open the lab page with `?place` (for example `/lab/home/?place`).
+3. Tap your unit on the building: the point you tap goes under the middle of the flat, and the page shows `"offset": [x, y]`.
+   Tap again until the window wall sits on the right facade, between the right neighbours.
+4. Copy the line into `exterior.offset` in your `madori.json` (or card config).
+
+The tap moves the exterior only in the page: nothing is saved. Counting units helps: a unit is as wide as your flat along the
+facade, so "second from the street" is one flat width from the end of the building.

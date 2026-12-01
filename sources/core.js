@@ -4,7 +4,7 @@
 // Things whose state changed are pushed to cb (the first call carries everything).
 
 /** @typedef {{id: string, state: string, attributes: Record<string, any>}} Thing */
-/** @typedef {{effect: 'light'|'glow'|'tint'|'label'|'presence', params?: Record<string, any>}} Binding */
+/** @typedef {{effect: 'light'|'glow'|'tint'|'label'|'presence'|'camera', params?: Record<string, any>}} Binding */
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
@@ -26,14 +26,20 @@ export function hsToRgb([h, s]) {
 
 /**
  * Pure: a thing plus its binding becomes render params.
+ * Every effect also carries `available` (false while the entity is unavailable or unknown).
  * light    -> {on, intensity 0-1, rgb [0-1]^3}
  * glow     -> {on, intensity, rgb}            (binary sensor lighting something up)
  * presence -> {present}
  * tint     -> {on, rgb}
  * label    -> {text}                          (state + unit)
+ * camera   -> {picture}                       (entity_picture: a still through Home Assistant's camera proxy, relative to its origin)
  * @param {Thing} thing @param {Binding} binding
  */
 export function effectFor(thing, binding) {
+  return { ...effectOf(thing, binding), available: !['unavailable', 'unknown'].includes(thing.state) };
+}
+
+function effectOf(thing, binding) {
   const { state, attributes: a = {} } = thing;
   const on = state === 'on';
   const p = binding.params ?? {};
@@ -50,6 +56,7 @@ export function effectFor(thing, binding) {
     case 'glow': return { on, intensity: on ? (p.intensity ?? 1) : 0, rgb: p.rgb ?? [1, 1, 1] };
     case 'tint': return { on, rgb: p.rgb ?? [1, 1, 1] };
     case 'presence': return { present: on };
+    case 'camera': return { picture: a.entity_picture };
     case 'label': {
       const unit = a.unit_of_measurement;
       return { text: unit ? `${state} ${unit}` : state };
@@ -76,6 +83,8 @@ export function createRegistry(sources, bindings) {
       }));
       return () => offs.forEach((off) => off());
     },
+    /** cb(status) from every source that reports one (Home Assistant: 'online' | 'offline'). */
+    onStatus(cb) { const offs = sources.map((src) => src.onStatus?.(cb)); return () => offs.forEach((off) => off?.()); },
     act(id, action, params) {
       const src = owner.get(id);
       if (!src) throw new Error(`unknown thing: ${id}`);

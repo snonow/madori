@@ -13,7 +13,7 @@ Turn a lamp on and the room lights up. No GPU server, no streaming.
 - A Lovelace card (`custom:madori-card`) and a standalone page, both Lit web components in one file.
 - Baked global illumination: each lamp has its own light map, mixed per frame by brightness and colour. Dimming and
   colour temperature are exact, not faked.
-- Tap a lamp to switch it, dim it, change its colour temperature or hue. Tap a room to zoom to it; scenes are buttons.
+- Tap a room to drive all its lights at once (on/off, brightness, warm to cool, colour), or a lamp dot for that lamp. One dock: the time of day (the sun moves), all off, scenes. Cameras and motion sensors show where they are and what they see.
 - Style A: a clean matte "clay" dollhouse seen from above, near walls cut down to 1 m, a sky that follows the sun and a dark
   night style after sunset where the lamps carry the scene. Real material colours (set in the YAML)
   with a cheap procedural wood, tile and fabric detail, under a soft grade.

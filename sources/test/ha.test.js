@@ -71,3 +71,14 @@ test('act failure rolls the optimistic state back and rejects', async () => {
   assert.equal(seen[1].state, first.state);
   assert.equal(seen[1].attributes.brightness, first.attributes.brightness);
 });
+
+test('status: online once connected, offline when Home Assistant cannot be reached', async () => {
+  const ok = haSource({ connection: conn }), seen = [];
+  const off = ok.subscribe(() => {});
+  await new Promise((r) => ok.onStatus((s) => { seen.push(s); r(); }));
+  assert.deepEqual(seen, ['online']);
+  off();
+  const bad = haSource({ auth: createLongLivedTokenAuth('http://127.0.0.1:9', token) });
+  bad.subscribe(() => {});
+  assert.equal(await new Promise((r) => bad.onStatus(r)), 'offline');
+});
