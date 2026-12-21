@@ -35,12 +35,15 @@ function mount(config, source, assetUrl) {
 // An address given in the page address (?hass=) is never followed on its own: a link must not be able to send you to a login page. It is shown,
 // and you press Connect. The address is remembered only after the login worked, and a remembered one connects at once.
 const stored = localStorage.getItem('madori.hass'), fromUrl = q.get('hass'), callback = q.has('auth_callback');
-if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // the public lab: no Home Assistant address given, so the sample flat
+// The setup's own madori.json may name the Home Assistant ({"hass": url}): it is served next to the page by the same owner, so it is followed.
+const own = q.has('demo') || stored || fromUrl || callback || q.has('connect') ? null
+  : hassOrigin(await fetch('./madori.json').then((r) => (r.ok ? r.json() : null)).then((c) => c?.hass).catch(() => null));
+if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)) { // the public lab: no Home Assistant address given, so the sample flat
   // the sample flat (examples/sample-flat.yaml): five lamps, a camera (its stream is the poster, a still) and a motion sensor that comes and goes
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
   const poster = document.getElementById('poster')?.src; // painted by the html before any script runs
   const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90), 'light.example_bath_ceiling': { state: 'off', attributes: {} } };
-  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } } });
+  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } }, 'fan.example_bedroom': { state: 'on', attributes: { percentage: 40, oscillating: false } } });
   let moving = true; // a fixed ?time= is a fixed picture (the visual test): the sensor stays on
   if (!q.has('time')) setInterval(() => mock.set('binary_sensor.example_bedroom_motion', (moving = !moving) ? 'on' : 'off'), 6000);
   const named = (id) => ({ effect: 'light', params: { name: id.replace('light.example_', '').replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) } });
@@ -54,6 +57,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // 
     quality: { low: q.has('low') ? q.get('low') === '1' : undefined, post: q.has('post') ? q.get('post') === '1' : undefined, pixelRatio: +q.get('dpr') || undefined },
     bindings: {
       ...Object.fromEntries(Object.keys(lamps).map((id) => [id, named(id)])),
+      'fan.example_bedroom': { effect: 'fan', params: { name: 'Bedroom fan', at: [300, 500, 90] } },
       'camera.example_living': { effect: 'camera', params: { name: 'Living room', at: [20, 285, 220], look: [300, 40], fov: 80, range: 420 } },
       'binary_sensor.example_bedroom_motion': { effect: 'presence', params: { name: 'Bedroom motion', at: [20, 535, 220], look: [400, 330], fov: 100, range: 420 } },
     },
@@ -76,7 +80,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect'))) { // 
       mount(config, haSource({ auth }), (path) => new URL(path, auth.data.hassUrl).href);
     }).catch(say);
   const origin = fromUrl && fromUrl !== stored ? hassOrigin(fromUrl) : null;
-  if (callback || stored) connect(callback ? undefined : stored);
+  if (callback || stored || own) connect(callback ? undefined : stored ?? own);
   else if (origin) {
     show(el('form', { onsubmit: (e) => { e.preventDefault(); connect(origin); } },
       el('p', { className: 'note', textContent: 'This link asks to connect to a Home Assistant at' }), el('output', { textContent: origin }),

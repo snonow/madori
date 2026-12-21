@@ -61,6 +61,8 @@ built from the entity id (`light.living_room_ceiling` gives "Living room ceiling
 | `camera` | An icon at `at`, its field of view as a soft cool sector on the floor | A sheet with its stream (Home Assistant's camera proxy, MJPEG) |
 | `presence` (motion) | Its range as a soft warm sector on the floor, brighter while it sees motion; a dot that pulses then | - |
 
+| `fan` (needs `params.at`) | A fan icon, blue while it runs | On/off, speed, oscillation |
+
 Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain sensors (`label`). An entity that is
 `unavailable` or `unknown` shows as a dashed dot and its sheet says so.
 
@@ -80,6 +82,8 @@ Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain 
   framing, tint and lights); the path goes back up.
 - **Tap a lamp dot** (or its chip): the same sheet for that lamp only; the path at the top goes back to its room (and zone).
 - **Tap a camera**: its stream. Tap outside the flat, press Escape, × or swipe the sheet down: back to the overview.
+- **Room cards** (in the dock, from two rooms with lamps): switch and brightness per room; the card takes the colour of its light.
+- **Whites**: Relax, Read, Concentrate and Energise set warmth and brightness in one tap. Scene buttons show the colours they give.
 - **The dock** (overview): the time of day (with `exterior.lat`/`lon`: it starts at the real time and moves the sun, the sky and
   the daylight in the flat; the time label goes back to now), **All off** and your scenes.
 - Commands go through `light.turn_on` / `turn_off`. The 3D answers at once; sliders send after 120 ms of quiet. Home Assistant gets

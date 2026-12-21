@@ -6,8 +6,10 @@ import { getAuth, createConnection, subscribeEntities, callService } from 'home-
 
 // Predicted state after a service call, applied until HA confirms (or the call fails).
 function predict(t, action, p) {
-  const on = action === 'toggle' ? t.state !== 'on' : action === 'turn_on';
   const attributes = { ...t.attributes };
+  if (action === 'oscillate') return { ...t, attributes: { ...attributes, oscillating: p.oscillating } };
+  if (action === 'set_percentage') return { ...t, state: p.percentage > 0 ? 'on' : 'off', attributes: { ...attributes, percentage: p.percentage } };
+  const on = action === 'toggle' ? t.state !== 'on' : action === 'turn_on';
   if (on) {
     if (p.brightness_pct != null) attributes.brightness = Math.round(p.brightness_pct * 255 / 100);
     if (p.color_temp_kelvin) Object.assign(attributes, { color_temp_kelvin: p.color_temp_kelvin, color_mode: 'color_temp' });
@@ -68,7 +70,8 @@ export function haSource({ connection, auth, hassUrl } = {}) {
       try {
         const c = await connect();
         const { brightness_pct, color_temp_kelvin, hs_color } = params;
-        const data = action === 'turn_on' ? { brightness_pct, color_temp_kelvin, hs_color } : {};
+        const { percentage, oscillating } = params;
+        const data = action === 'turn_on' ? { brightness_pct, color_temp_kelvin, hs_color } : action === 'set_percentage' ? { percentage } : action === 'oscillate' ? { oscillating } : {};
         // JSON drops undefined fields, so absent params are simply not sent.
         await callService(c, domain, action, data, { entity_id: id });
       } catch (err) {

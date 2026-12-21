@@ -1,5 +1,5 @@
 import { LitElement, html, css, nothing } from 'lit';
-import { boundLamps, actionFor, mergeEffects, viewStatus, hotspotStyle, rgbCss, flightMs, KELVIN, roomOf, groupModel, sceneCalls, strings, topRoom, within, crumbs, zonesOf, tapRoom } from './logic.js';
+import { boundLamps, actionFor, mergeEffects, viewStatus, hotspotStyle, rgbCss, flightMs, KELVIN, roomOf, groupModel, sceneCalls, strings, topRoom, within, crumbs, zonesOf, tapRoom, sceneTones, WHITES } from './logic.js';
 import { kelvinToRgb, hsToRgb } from '../../sources/core.js';
 import { sunPosition } from '../../exterior/sun.js';
 import { createViewer as engineViewer } from '../../engine/src/viewer.js';
@@ -13,6 +13,7 @@ const hhmm = (m, lang) => new Intl.DateTimeFormat(lang, { hour: '2-digit', minut
 const ICON = {
   sun: html`<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>`,
   camera: html`<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="2.5"/><path d="M16 11l5-3v8l-5-3z"/></svg>`,
+  fan: html`<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="8" rx="5" ry="6"/><path d="M12 14v3M8 21h8l-1-4H9z"/></svg>`,
   back: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>`,
   turn: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 4.2v4.4h-4.4"/></svg>`,
 };
@@ -26,6 +27,7 @@ const ICON = {
  *            A camera is a binding {effect: camera, params: {at: [x, y, z], look: [x, y], fov, range}}, a motion sensor {effect: presence, params: {at, range}}.
  *   registry createRegistry(...) result
  *   assetUrl (path) => url of a Home Assistant path (camera stills); defaults to the path itself
+ *   moreInfo  (entity) => void, when a host can show an entity's own page (the Home Assistant card); absent, no button
  *   createViewer  viewer factory; defaults to the real engine (stub-viewer.js is a stand-in for unit tests)
  * Rooms are the main unit: a tap on a room selects it and its sheet drives all its lights; a lamp dot drives that lamp; an empty tap, Escape or a
  * swipe down goes back to the overview, where one dock holds the time of day, all off and the scenes. The hierarchy is home -> rooms -> zones ->
@@ -34,7 +36,7 @@ const ICON = {
  */
 export class MadoriView extends LitElement {
   static properties = {
-    config: { attribute: false }, registry: { attribute: false }, createViewer: { attribute: false }, assetUrl: { attribute: false },
+    config: { attribute: false }, registry: { attribute: false }, createViewer: { attribute: false }, assetUrl: { attribute: false }, moreInfo: { attribute: false },
     _viewer: { state: true }, _error: { state: true }, _fx: { state: true }, _revealed: { state: true }, _ext: { state: true }, _progress: { state: true },
     _sel: { state: true }, _toast: { state: true }, _busy: { state: true }, _k: { state: true }, _min: { state: true }, _live: { state: true },
     _online: { state: true }, _cam: { state: true },
@@ -50,6 +52,8 @@ export class MadoriView extends LitElement {
     this._clock = setInterval(() => { if (this._live) this._min = minutesNow(); }, 60000);
     this._keys ??= (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.composedPath()[0]?.tagName !== 'INPUT') this.turn(e.key === 'ArrowRight' ? 1 : -1); };
     this.addEventListener('keydown', this._keys);
+    // a second finger anywhere (on a dot or a label too) makes it a pinch, never a swipe
+    this.shadowRoot.addEventListener('pointerdown', (this._second ??= (e) => { if (!e.isPrimary) this._multi = true; }), true);
   }
   disconnectedCallback() { super.disconnectedCallback(); this._stop(); this._ro?.disconnect(); clearInterval(this._clock); this.removeEventListener('keydown', this._keys); }
 
@@ -63,7 +67,7 @@ export class MadoriView extends LitElement {
       const viewer = await make({ canvas: this.renderRoot.querySelector('canvas'), glbUrl: this.config.glb, quality: this.config.quality, exterior: this.config.exterior, stub: this.config.stub, onProgress: (p) => (this._progress = p) });
       viewer.onContextLost?.((e) => { this._error = e; });
       this._offRender = viewer.onRender(() => this._follow());
-      const areas = Object.fromEntries(this._devices.map((d) => [d.entity, viewer.addArea?.({ at: d.at, range: d.range, look: d.look, fov: d.fov, rgb: d.kind === 'camera' ? [0.55, 0.75, 1] : [1, 0.7, 0.3] })]));
+      const areas = Object.fromEntries(this._devices.filter((d) => d.kind !== 'fan').map((d) => [d.entity, viewer.addArea?.({ at: d.at, range: d.range, look: d.look, fov: d.fov, rgb: d.kind === 'camera' ? [0.55, 0.75, 1] : [1, 0.7, 0.3] })]));
       this._offReg = this.registry.subscribe((effects) => {
         for (const [entity, fx] of Object.entries(effects)) {
           for (const l of viewer.lamps) if (l.entity === entity) viewer.setLight(l.id, fx);
@@ -97,8 +101,8 @@ export class MadoriView extends LitElement {
   get _lamps() { return this._viewer ? boundLamps(this._viewer.lamps, this.config.bindings) : []; }
   get _rooms() { return this._viewer?.rooms ?? []; }
   get _devices() {
-    return Object.entries(this.config?.bindings ?? {}).filter(([, b]) => b.params?.at && (b.effect === 'camera' || b.effect === 'presence'))
-      .map(([entity, b]) => ({ entity, kind: b.effect === 'camera' ? 'camera' : 'motion', at: b.params.at, look: b.params.look, fov: b.params.fov ?? (b.effect === 'camera' ? 90 : 360), range: b.params.range ?? 300 }));
+    return Object.entries(this.config?.bindings ?? {}).filter(([, b]) => b.params?.at && (['camera', 'presence', 'fan'].includes(b.effect)))
+      .map(([entity, b]) => ({ entity, kind: b.effect === 'presence' ? 'motion' : b.effect, at: b.params.at, look: b.params.look, fov: b.params.fov ?? (b.effect === 'camera' ? 90 : 360), range: b.params.range ?? 300 }));
   }
   _roomOf(pos) { return roomOf(pos, this._rooms); }
   /** Lamps the selection drives: one lamp, or every bound lamp of the room. */
@@ -166,7 +170,7 @@ export class MadoriView extends LitElement {
 
   _press(e) { // a press tints the room under the finger at once: the zones read as touchable. Two fingers at once are neither a tap nor a swipe.
     const p = (this._ptrs ??= new Map());
-    if (!p.size) this._multi = false;
+    if (!p.size) this._multi = !e.isPrimary; // the first finger may be on a dot, where the canvas never hears it
     p.set(e.pointerId, [e.clientX, e.clientY]);
     if (p.size > 1) this._multi = true;
     this._hover(e);
@@ -215,15 +219,22 @@ export class MadoriView extends LitElement {
     for (const l of lamps) { fx[l.entity] = { ...fx[l.entity], ...patch }; this._viewer.setLight(l.id, fx[l.entity]); }
     this._fx = fx;
   }
-  _set(kind, value) {
-    const lamps = this._selLamps.filter((l) => this._fx[l.entity]?.available !== false);
+  _set(kind, value, group = this._selLamps, key = '') {
+    const lamps = group.filter((l) => this._fx[l.entity]?.available !== false);
     if (kind === 'on' || kind === 'off') {
       this._preview(lamps, kind === 'on' ? { on: true, intensity: 1 } : { on: false, intensity: 0 });
       return this._send(lamps.map((l) => [l.entity, ...actionFor(kind)]));
     }
     this._preview(lamps, { on: true, ...(kind === 'brightness' ? { intensity: value / 100 } : { rgb: kind === 'kelvin' ? kelvinToRgb(value) : hsToRgb([value, 100]) }) });
-    const t = this._timers; clearTimeout(t[kind]);
-    t[kind] = setTimeout(() => this._send(lamps.map((l) => [l.entity, ...actionFor(kind, value)])), kind === 'hue' ? 0 : 120);
+    const t = this._timers, k = kind + key; clearTimeout(t[k]);
+    t[k] = setTimeout(() => this._send(lamps.map((l) => [l.entity, ...actionFor(kind, value)])), kind === 'hue' ? 0 : 120);
+  }
+  _white(w) { this._k = w.kelvin; this._set('kelvin', w.kelvin); this._set('brightness', w.brightness); }
+  _fan(entity, kind, value) {
+    const before = this._fx[entity];
+    this._fx = { ...this._fx, [entity]: { ...before, ...(kind === 'speed' ? { on: value > 0, speed: value } : kind === 'oscillate' ? { oscillating: value } : { on: kind === 'on', speed: kind === 'on' ? before?.speed || 40 : 0 }) } };
+    clearTimeout(this._timers[entity]);
+    this._timers[entity] = setTimeout(() => this._send([[entity, ...actionFor(kind, value)]]), kind === 'speed' ? 250 : 0);
   }
   async _scene(s, key) {
     this._busy = new Set(this._busy).add(key);
@@ -271,6 +282,7 @@ export class MadoriView extends LitElement {
         @click=${() => this._select({ lamp: l.id })}><i></i></button>`;
     })}${this._devices.map((d) => {
       const fx = this._fx[d.entity], n = name(d.entity, b[d.entity]);
+      if (d.kind === 'fan') return html`<button class="hs cam fan" data-key="d:${d.entity}" ?data-on=${fx?.on} ?data-off=${!fx || fx.available === false} aria-label="${this._t.fan}, ${n}" aria-haspopup="dialog" @click=${() => this._select({ device: d.entity })}>${ICON.fan}</button>`;
       return d.kind === 'camera'
         ? html`<button class="hs cam" data-key="d:${d.entity}" ?data-off=${fx?.available === false} aria-label="${this._t.camera}, ${n}" aria-haspopup="dialog" @click=${() => this._select({ device: d.entity })}>${ICON.camera}</button>`
         : html`<span class="hs motion" data-key="d:${d.entity}" ?data-on=${fx?.present} role="img" aria-label="${n}, ${fx?.present ? this._t.motion : this._t.clear}"><i></i></span>`;
@@ -286,17 +298,48 @@ export class MadoriView extends LitElement {
           .value=${String(this._min)} @input=${(e) => this._time(+e.target.value)}>
         <button class="clock" ?data-live=${this._live} aria-label=${t.now} title=${t.now} @click=${() => this._time(null)}>${hhmm(this._min, this.config.lang)}</button>
       </div>` : nothing}
+      ${this._cards()}
       <div class="scenes" role="group">
         <button class="pill" ?disabled=${this._busy.has('off')} @click=${() => this._scene({ off: true }, 'off')}>${t.allOff}</button>
-        ${scenes.map((s, i) => html`<button class="pill" ?disabled=${this._busy.has(i)} @click=${() => this._scene(s, i)}>${s.name}</button>`)}
+        ${scenes.map((s, i) => html`<button class="pill" ?disabled=${this._busy.has(i)} @click=${() => this._scene(s, i)}>${this._tone(s)}${s.name}</button>`)}
       </div>
     </div>`;
+  }
+
+  _tone(scene) {
+    const c = sceneTones(scene).map((x) => rgbCss(x.hue == null ? kelvinToRgb(x.kelvin) : hsToRgb([x.hue, 100])));
+    return c.length ? html`<i class="tone" aria-hidden="true" style="background:linear-gradient(135deg, ${(c.length > 1 ? c : [c[0], c[0]]).join(', ')})"></i>` : nothing;
+  }
+
+  /** One card per room that has lamps: switch and brightness without opening anything; the card takes the colour of its light. */
+  _cards() {
+    const t = this._t;
+    const cards = this._rooms.filter((r) => !r.parent).map((r) => ({ room: r.name, lamps: this._lamps.filter((l) => within(this._roomOf(l.position), r.name, this._rooms)) })).filter((c) => c.lamps.length);
+    if (cards.length < 2) return nothing;
+    return html`<div class="cards" role="group" aria-label=${t.rooms}>${cards.map(({ room, lamps }) => {
+      const m = groupModel(lamps.map((l) => this._fx[l.entity]));
+      const lit = lamps.map((l) => this._fx[l.entity]).filter((fx) => fx?.on).map((fx) => rgbCss(fx.rgb));
+      return html`<div class="card" ?data-on=${m.on} style=${lit.length ? `--tint:linear-gradient(135deg, ${[...lit, lit[0]].join(', ')});--a:${0.2 + 0.4 * m.brightness / 100}` : ''}>
+        <button class="name" @click=${() => this._select({ room })}><b>${room}</b><span>${!m.available ? t.unavailable : m.on ? `${m.brightness} %` : t.off}</span></button>
+        <button class="switch small" role="switch" aria-checked=${m.on} aria-label=${room} ?disabled=${!m.available} @click=${() => this._set(m.on ? 'off' : 'on', undefined, lamps, room)}><i></i></button>
+        <input class="strip level" type="range" min="1" max="100" aria-label="${t.brightness}, ${room}" ?disabled=${!m.available} .value=${String(m.brightness || 1)}
+          @input=${(e) => this._set('brightness', +e.target.value, lamps, room)}>
+      </div>`;
+    })}</div>`;
   }
 
   _sheet() {
     const t = this._t, s = this._sel, b = this.config.bindings;
     let title, sub, body, group;
-    if (s.device) {
+    let fan;
+    if (s.device && b[s.device].effect === 'fan') {
+      const fx = this._fx[s.device], live = fx && fx.available !== false;
+      title = name(s.device, b[s.device]); sub = !live ? t.unavailable : fx.on ? `${fx.speed} %` : t.off;
+      if (live) fan = fx;
+      body = !live ? nothing : html`<label><span>${t.speed} <output>${fx.speed} %</output></span><input class="strip level" type="range" min="0" max="100" step="10" .value=${String(fx.speed)}
+          @input=${(e) => this._fan(s.device, 'speed', +e.target.value)}></label>
+        ${fx.oscillating == null ? nothing : html`<button class="pill" aria-pressed=${fx.oscillating} @click=${() => this._fan(s.device, 'oscillate', !fx.oscillating)}>${t.oscillate}</button>`}`;
+    } else if (s.device) {
       const fx = this._fx[s.device], pic = fx?.picture, url = pic && (this.assetUrl ?? ((p) => p))(pic.replace('/api/camera_proxy/', '/api/camera_proxy_stream/'));
       title = name(s.device, b[s.device]); sub = pic?.includes('/api/camera_proxy/') ? t.live : t.still;
       body = fx?.available === false || !pic ? html`<p class="muted">${t.unavailable}</p>` : html`<div class="feed" data-state=${this._cam}>
@@ -320,17 +363,20 @@ export class MadoriView extends LitElement {
           @input=${(e) => this._set('brightness', +e.target.value)}></label>
         <label><span>${t.white}</span><input class="strip kelvin" type="range" min=${KELVIN.min} max=${KELVIN.max} step="50" .value=${String(this._k)}
           aria-valuetext="${this._k} K" @input=${(e) => { this._k = +e.target.value; this._set('kelvin', this._k); }}></label>
+        <div class="chips" role="group" aria-label=${t.white}>${WHITES.map((w) => html`<button class="chip" @click=${() => this._white(w)}><i class="tone" style="background:${rgbCss(kelvinToRgb(w.kelvin))}"></i>${t.whites[w.id]}</button>`)}</div>
         <div class="swatches" role="group" aria-label=${t.colour}>${SWATCHES.map((h, i) => html`<button style="--s:hsl(${h} 90% 55%)" aria-label=${t.hues[i]} title=${t.hues[i]} @click=${() => this._set('hue', h)}></button>`)}</div>`;
     }
-    const m = group, toggle = m?.available > 0;
+    const m = fan ? { on: fan.on } : group, toggle = fan || group?.available > 0;
+    const entity = s.device ?? (s.lamp ? this._selLamps[0]?.entity : null);
     return html`<section class="glass sheet" role="dialog" aria-label=${title} tabindex="-1" @keydown=${(e) => e.key === 'Escape' && this._back()}>
       <header @pointerdown=${this._grab} @pointermove=${this._drag} @pointerup=${this._drop} @pointercancel=${this._drop}>
         <i class="grabber" aria-hidden="true"></i>
         <div class="title"><h2>${title}</h2><div class="sub">${sub}</div></div>
-        ${toggle ? html`<button class="switch" role="switch" aria-checked=${m.on} aria-label=${m.on ? t.on : t.off} @click=${() => this._set(m.on ? 'off' : 'on')}><i></i></button>` : nothing}
+        ${toggle ? html`<button class="switch" role="switch" aria-checked=${m.on} aria-label=${m.on ? t.on : t.off} @click=${() => (fan ? this._fan(s.device, m.on ? 'off' : 'on') : this._set(m.on ? 'off' : 'on'))}><i></i></button>` : nothing}
         <button class="x" aria-label=${t.close} @click=${this._back}>×</button>
       </header>
       ${body}
+      ${this.moreInfo && entity ? html`<button class="pill" @click=${() => this.moreInfo(entity)}>${t.more}</button>` : nothing}
     </section>`;
   }
 
@@ -392,6 +438,23 @@ export class MadoriView extends LitElement {
     .clock:not([data-live])::after { content: ' ↺'; color: #8ab4ff; }
     .scenes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; }
     .scenes::-webkit-scrollbar { display: none; }
+
+    .cards { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; border-radius: 18px; }
+    .cards::-webkit-scrollbar { display: none; }
+    .card { position: relative; isolation: isolate; flex: 1 0 156px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 6px; padding: 6px 10px 2px 12px;
+      border-radius: 18px; background: rgba(255,255,255,.08); touch-action: pan-x; }
+    .card::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--tint); opacity: var(--a, 0); z-index: -1; transition: opacity 200ms; }
+    .card .name { display: grid; justify-items: start; min-width: 0; min-height: 44px; align-content: center; border: 0; background: none; padding: 0; text-align: left; text-shadow: 0 1px 4px rgba(0,0,0,.5); }
+    .card b { font-size: 14px; font-weight: 650; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .card span { font-size: 12px; color: #e4e5ea; font-variant-numeric: tabular-nums; }
+    .card .strip { grid-column: 1 / -1; touch-action: none; }
+    .card input:disabled, .card .switch:disabled { opacity: .4; }
+    .switch.small { width: 44px; height: 26px; } .switch.small i { width: 22px; height: 22px; } .switch.small[aria-checked=true] i { transform: translateX(18px); }
+    .tone { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
+    .pill .tone { margin-right: 8px; vertical-align: -1px; }
+    .chip i.tone { width: 12px; height: 12px; border: 0; }
+    .pill[aria-pressed=true] { background: #2f6fed; }
+    .fan[data-on] svg { background: #2f6fed; }
 
     /* the sheet: one room, one lamp or one camera */
     .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 460px); transform: translateX(-50%); box-sizing: border-box; max-height: 75%; overflow-y: auto;

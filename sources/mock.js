@@ -19,6 +19,9 @@ export function createMock(initial = DEMO) {
     async act(id, action, params = {}) {
       const t = things.get(id);
       if (!t) throw new Error(`unknown thing: ${id}`);
+      // a fan: oscillation changes nothing else; a speed turns it on
+      if (action === 'oscillate') { t.attributes.oscillating = params.oscillating; return emit([t]); }
+      if (action === 'set_percentage') { t.state = params.percentage > 0 ? 'on' : 'off'; t.attributes.percentage = params.percentage; return emit([t]); }
       const on = action === 'toggle' ? t.state !== 'on' : action === 'turn_on';
       t.state = on ? 'on' : 'off';
       if (on) {

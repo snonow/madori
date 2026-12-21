@@ -68,3 +68,19 @@ test('registry: bound things only, act routes to owner', async () => {
   await reg.act('light.example_lamp', 'turn_on');
   assert.equal(out.at(-1)['light.example_lamp'].on, true);
 });
+
+test("fan: speed, off reads 0, and oscillation is left out when the fan cannot", () => {
+  const binding = { effect: "fan" };
+  assert.deepEqual(effectFor({ state: "on", attributes: { percentage: 40, oscillating: false } }, binding), { on: true, speed: 40, oscillating: false, available: true });
+  assert.deepEqual(effectFor({ state: "off", attributes: { percentage: 40 } }, binding), { on: false, speed: 0, oscillating: undefined, available: true });
+});
+
+test("mock fan: a speed turns it on, oscillation keeps the state", async () => {
+  const m = createMock({ "fan.a": { state: "off", attributes: {} } });
+  let t;
+  m.subscribe((things) => (t = things[0]));
+  await m.act("fan.a", "set_percentage", { percentage: 70 });
+  await m.act("fan.a", "oscillate", { oscillating: true });
+  assert.equal(t.state, "on");
+  assert.deepEqual(t.attributes, { percentage: 70, oscillating: true });
+});
