@@ -5,6 +5,12 @@ export const KELVIN = { min: 2000, max: 6500 };
 /** Lamps the viewer knows that have a binding: [{id, entity, position}]. */
 export const boundLamps = (lamps, bindings) => lamps.filter((l) => bindings[l.entity]);
 
+/** The white presets of a lamp's sheet: one tap sets warmth and brightness together. */
+export const WHITES = [
+  { id: 'relax', kelvin: 2250, brightness: 55 }, { id: 'read', kelvin: 2900, brightness: 100 },
+  { id: 'focus', kelvin: 4300, brightness: 100 }, { id: 'energize', kelvin: 6300, brightness: 100 },
+];
+
 /**
  * User gesture -> [action, params] for registry.act.
  * kinds: toggle | brightness (0-100) | kelvin | hue (0-360)
@@ -15,6 +21,8 @@ export function actionFor(kind, value) {
     case 'on': return ['turn_on', {}];
     case 'brightness': return ['turn_on', { brightness_pct: Math.max(1, Math.min(100, Math.round(value))) }];
     case 'kelvin': return ['turn_on', { color_temp_kelvin: Math.max(KELVIN.min, Math.min(KELVIN.max, Math.round(value))) }];
+    case 'speed': return value > 0 ? ['set_percentage', { percentage: Math.min(100, Math.round(value)) }] : ['turn_off', {}];
+    case 'oscillate': return ['oscillate', { oscillating: !!value }];
     case 'hue': return ['turn_on', { hs_color: [((Math.round(value) % 360) + 360) % 360, 100] }];
     default: throw new Error(`unknown action kind: ${kind}`);
   }
@@ -103,6 +111,12 @@ export function sceneCalls(scene, lights) {
   return Object.entries(scene.lights ?? {}).map(([e, p]) => (p ? [e, 'turn_on', p] : [e, 'turn_off', {}]));
 }
 
+/** The colours a scene will give, for its preview dot: [{kelvin} | {hue}], none for a Home Assistant scene (not known here). */
+export function sceneTones(scene) {
+  return Object.values(scene.lights ?? {}).filter(Boolean)
+    .map((p) => (p.hs_color ? { hue: p.hs_color[0] } : { kelvin: p.color_temp_kelvin ?? 2700 }));
+}
+
 /** UI strings; the language is the config's `lang` (the yaml's language), else the browser's, else English. */
 const STRINGS = {
   en: { lights: (n, lit) => `${n} light${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} on` : ''}`, on: 'On', off: 'Off', brightness: 'Brightness', white: 'Warm ↔ cool white',
@@ -110,13 +124,13 @@ const STRINGS = {
     offline: 'Home Assistant is unreachable. Showing the last known state.', noReply: (n) => `${n} light${n > 1 ? 's' : ''} did not respond.`, retry: 'Try again',
     camera: 'Camera', live: 'Live', still: 'Still image', streamError: 'The camera stream did not load.', motion: 'Motion', clear: 'Clear', startError: "Couldn't start the 3D view",
     empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:',
-    home: 'Home', turn: 'Turn the view', fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
+    home: 'Home', turn: 'Turn the view', rooms: 'Rooms', whites: { relax: 'Relax', read: 'Read', focus: 'Concentrate', energize: 'Energise' }, fan: 'Fan', speed: 'Speed', oscillate: 'Oscillation', more: 'Details in Home Assistant', fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
   fr: { lights: (n, lit) => `${n} lumière${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} allumée${lit > 1 ? 's' : ''}` : ''}`, on: 'Allumé', off: 'Éteint', brightness: 'Luminosité',
     white: 'Blanc chaud ↔ froid', colour: 'Couleur', hues: ['Rouge', 'Ambre', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose'], allOff: 'Tout éteindre', time: 'Heure du jour', now: 'Revenir à maintenant', close: 'Fermer',
     loading: 'Chargement du logement…', unavailable: 'Indisponible pour le moment', offline: 'Home Assistant est injoignable. Dernier état connu affiché.',
     noReply: (n) => `${n} lumière${n > 1 ? 's n’ont' : ' n’a'} pas répondu.`, retry: 'Réessayer', camera: 'Caméra', live: 'Direct', still: 'Image fixe',
     streamError: 'Le flux de la caméra ne s’est pas chargé.', motion: 'Mouvement', clear: 'Calme', startError: 'La vue 3D n’a pas pu démarrer',
     empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :',
-    home: 'Maison', turn: 'Tourner la vue', fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
+    home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
 };
 export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;

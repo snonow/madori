@@ -40,6 +40,8 @@ try {
 
   // 1. noon, lamps off: the light comes through the windows only
   await open('time=2026-12-01T11:30Z');
+  // the floor samples depend on where the walls hide them: measured in the framing without the dock's room cards, not on what the dock holds
+  await page.evaluate(() => { const v = document.querySelector('madori-view'); const s = document.createElement('style'); s.textContent = '.cards { display: none !important }'; v.shadowRoot.append(s); v._frame(0); });
   await allOff();
   await page.evaluate(() => { window.madori.clay = true; });
   const lin = (v) => (v / 255) ** 2.2; // ~ the light, before the display curve

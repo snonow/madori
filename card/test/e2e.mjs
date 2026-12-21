@@ -58,6 +58,25 @@ try {
   await page.getByRole('dialog', { name: 'Living room' }).locator('img').waitFor();
   await page.keyboard.press('Escape');
 
+  // a room card: its switch drives the room without opening anything
+  const card = page.getByRole('group', { name: 'Rooms' }).getByRole('switch', { name: 'Kitchen', exact: true });
+  await card.click();
+  await page.waitForFunction(() => !window.madori.lights.find((l) => l.id === 'kitchen_spot').on);
+  await card.click();
+  await page.waitForFunction(() => window.madori.lights.find((l) => l.id === 'kitchen_spot').on);
+  assert.equal(await page.getByRole('dialog').count(), 0, 'a card switch opens no sheet');
+
+  // the fan: speed and oscillation from its sheet
+  await page.getByRole('button', { name: /Fan, Bedroom fan/ }).click();
+  const fan = page.getByRole('dialog', { name: 'Bedroom fan' });
+  await fan.getByRole('slider').fill('70');
+  await fan.getByText('70 %').first().waitFor();
+  await fan.getByRole('button', { name: 'Oscillation' }).click();
+  await fan.locator('button[aria-pressed=true]').waitFor();
+  await fan.getByRole('switch').click();
+  await fan.getByRole('switch', { checked: false }).waitFor();
+  await page.keyboard.press('Escape');
+
   // no gesture moves the camera (ADR 8): a drag, a wheel and a two-finger pinch on the 3D leave the same camera and the same frame
   // (a fixed time: the demo's motion sensor stays on, so the frame can only change by the camera)
   await page.goto(`${url}?demo&noext&time=2026-12-01T15:55Z`);
