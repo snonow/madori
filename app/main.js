@@ -8,7 +8,7 @@ import { createMock } from '../sources/mock.js';
 import { haSource } from '../sources/ha.js';
 import { debugPanel } from './debug.js';
 import { normalizeBindings, samePath, hassOrigin } from '../card/src/logic.js';
-import { getAuth } from 'home-assistant-js-websocket';
+import { getAuth, createLongLivedTokenAuth } from 'home-assistant-js-websocket';
 
 const q = new URLSearchParams(location.search);
 const view = document.createElement('madori-view');
@@ -87,7 +87,17 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
       saveTokens: (t) => (t?.hassUrl === mine ? localStorage.setItem(TOKENS, JSON.stringify(t)) : forget()),
     } : {};
   };
+  // Optional token.json ({"token": "..."}) next to the page: a long-lived token, for a host that already keeps this page behind its own
+  // login. Sent only to the Home Assistant that madori.json names, never to one from ?hass= or typed in.
+  const fileToken = async (hassUrl, config) => {
+    const mine = hassOrigin(config.hass);
+    if (!mine || (hassUrl && hassOrigin(hassUrl) !== mine)) return null;
+    const token = await fetch('./token.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => j?.token).catch(() => null);
+    return token ? createLongLivedTokenAuth(mine, token) : null;
+  };
   const signIn = async (hassUrl, config) => {
+    const direct = await fileToken(hassUrl, config);
+    if (direct) { if (q.has('auth_callback')) history.replaceState(null, '', location.pathname); return direct; }
     const auth = await getAuth({ hassUrl, ...kept(config) });
     // the code in the address is spent: a reload must not send it again
     if (q.has('auth_callback')) history.replaceState(null, '', location.pathname);
