@@ -112,16 +112,17 @@ const cutShader = (u, cap) => s => {
  *     beside the flat in its building)}. lat/lon alone (no glb) drive the sky and night style.
  *   exteriorReady: Promise<boolean> (the exterior loads after the first frame; false = none or failed), intro() -> Promise (street -> overview,
  *   any input skips it, reduced motion jumps), flying, setTime(date|null), sun {elevation, azimuth},
- *   quality {post, dpr} + onQuality(cb) (steps down by itself when fps < 30 for 2 s; adaptive = false stops that), fps, bench(ms) -> {fps, frames}.
+ *   quality {post, dpr} + onQuality(cb) (steps down by itself when the camera moves under 30 fps for 2 s; adaptive = false stops that), fps, bench(ms) -> {fps, frames}.
  * Rejects with a readable Error when the glb is not what the bake makes or the first frame is black.
  */
 export async function createViewer({canvas, glbUrl, exterior, quality = {}, onProgress}) {
-  // low (phones, <= 4 GB): no post-processing, pixel ratio <= 1.5, half-size light maps; auto unless asked
+  // low (phones, <= 4 GB): no post-processing, half-size reflection probe; auto unless asked. Without post a phone draws at its own pixel
+  // ratio (up to 3: rendering is on demand, a still frame costs one draw); the post chain stops at 2.
   const low = quality.low ?? (matchMedia('(pointer:coarse)').matches || (navigator.deviceMemory || 8) <= 4);
   let post = quality.post ?? !low;
   const r = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
   r.toneMapping = THREE.AgXToneMapping; // low quality; the post path tone-maps in the composer
-  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, 2);
+  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, low ? 3 : 2);
   r.setPixelRatio(dpr);
   const scene = new THREE.Scene();
   // the sky: a vertical gradient drawn behind everything (horizon at the bottom), its horizon colour is also the fog of the exterior
@@ -165,8 +166,9 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     // the first one's depth, and most of the flat failed the depth test and vanished (the owner's recording, the old visual refs)
     if (post) composer.render(); else {r.clear(); r.render(scene, cam);}
     listeners.forEach(f => f());
-    if (adaptive) gov.tick(performance.now());
   };
+  // the governor times only back-to-back frames of a moving camera: a fan (about 20 fps by design) or a dragged slider is not a slow device
+  const moved = () => {if (adaptive) gov.tick(performance.now());};
   const resize = () => {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
     r.setSize(w, h, false); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); draw();
@@ -540,7 +542,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     const s = performance.now();
     const step = now => {
       const k = ms > 0 ? Math.min(1, (now - s) / ms) : 1;
-      sample(ease(k)); ctl.update();
+      sample(ease(k)); ctl.update(); moved();
       if (k < 1) raf = requestAnimationFrame(step); else endFlight();
     };
     endFlight = () => {cancelAnimationFrame(raf); endFlight = () => {}; ok();};
@@ -699,7 +701,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
         const p = cam.position.clone(), t = ctl.target.clone(), s = performance.now();
         let n = 0;
         const step = now => {
-          cam.position.sub(ctl.target).applyAxisAngle(UP, 0.004).add(ctl.target); ctl.update(); n++;
+          cam.position.sub(ctl.target).applyAxisAngle(UP, 0.004).add(ctl.target); ctl.update(); moved(); n++;
           if (now - s < ms) requestAnimationFrame(step);
           else {cam.position.copy(p); ctl.target.copy(t); ctl.update(); ok({fps: +(n * 1000 / (now - s)).toFixed(1), frames: n, ...this.quality});}
         };
