@@ -42,8 +42,9 @@ try {
   const room = page.getByRole('dialog', { name: 'Kitchen', exact: true });
   await room.waitFor();
   await room.getByText('1 light', { exact: true }).waitFor({ timeout: 5000 }); // the room counts its lights
-  await room.getByRole('button', { name: 'Red' }).click();
-  await page.waitForFunction(() => { const c = window.madori.lights.find((l) => l.id === 'kitchen_spot').rgb; return c.r > 0.9 && c.g < 0.2; });
+  await room.getByRole('button', { name: 'Galaxy' }).click();
+  await room.getByRole('group', { name: 'Drag a lamp on the colours' }).waitFor();
+  await page.waitForFunction(() => { const c = window.madori.lights.find((l) => l.id === 'kitchen_spot').rgb; return c.b > 0.9 && c.g < 0.6; }); // galaxy: violet on the only lamp
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
 

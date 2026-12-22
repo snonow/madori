@@ -63,6 +63,8 @@ export function haSource({ connection, auth, hassUrl } = {}) {
     },
     /** cb('online' | 'offline') on every change, and at once with the current one when known. */
     onStatus(cb) { watchers.add(cb); if (status !== 'connecting') cb(status); return () => watchers.delete(cb); },
+    /** A sentence for Home Assistant Assist; resolves to what it answers. */
+    ask: async (text, language) => (await (await connect()).sendMessagePromise({ type: 'conversation/process', text, language })).response?.speech?.plain?.speech,
     /** Close the connection if this source opened it (not for a borrowed hass.connection). */
     close: async () => { if (!connection) (await conn)?.close(); },
     async act(id, action, params = {}) {
