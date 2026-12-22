@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, boundLamps, viewStatus, sheetModel, hotspotStyle, mergeEffects, flightMs } from '../src/logic.js';
+import { actionFor, boundLamps, viewStatus, sheetModel, hotspotStyle, mergeEffects, flightMs, rgbToHs, wheelHs, wheelXY, climate } from '../src/logic.js';
 
 test('actionFor maps gestures to service calls and clamps', () => {
   assert.deepEqual(actionFor('off'), ['turn_off', {}]);
@@ -142,4 +142,19 @@ test('the hierarchy: zones belong to a room, a tap picks the room first, then it
   assert.equal(tapRoom('Closet', 'Hall', rooms), 'Closet', 'inside the room, the zone');
   assert.equal(tapRoom('Bed', 'Closet', rooms), 'Living', 'another room: the whole room');
   assert.equal(tapRoom('Hall', 'Closet', rooms), 'Hall', 'back to the room from its zone');
+});
+
+test('the wheel and a lamp colour agree', () => {
+  assert.deepEqual(rgbToHs([1, 0, 0]), [0, 100]);
+  assert.deepEqual(wheelHs(1, 0), [90, 100]);
+  const [x, y] = wheelXY([200, 60]);
+  assert.deepEqual(wheelHs(x, y), [200, 60]);
+});
+
+test('climate averages what a room measures', () => {
+  const b = { a: { params: { measure: 'temperature', at: [0, 0] } }, fan: { params: { at: [9, 9] } }, c: { params: { measure: 'temperature', of: 'fan' } } };
+  const fx = { a: { text: '20 °C' }, c: { text: '23 °C' } };
+  assert.deepEqual(climate(b, fx).temperature, { value: '21.5', unit: '°C' });
+  assert.equal(climate(b, fx, (at) => at?.[0] === 9).temperature.value, '23.0');
+  assert.equal(climate(b, fx).humidity, null);
 });

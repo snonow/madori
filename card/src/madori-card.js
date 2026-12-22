@@ -15,7 +15,9 @@ class MadoriCard extends HTMLElement {
     view.style.height = this._config.height ?? '480px';
     view.config = { lang: hass.language, ...this._config };
     view.assetUrl = (path) => hass.hassUrl(path); // camera stills and streams through Home Assistant's camera proxy
-    view.registry = createRegistry([haSource({ connection: hass.connection })], this._config.bindings);
+    const source = haSource({ connection: hass.connection });
+    view.registry = createRegistry([source], this._config.bindings);
+    view.ask = (text) => source.ask(text, hass.language);
     view.moreInfo = (entityId) => this.dispatchEvent(new CustomEvent('hass-more-info', { detail: { entityId }, bubbles: true, composed: true }));
     this.append(view);
   }

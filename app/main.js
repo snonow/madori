@@ -26,6 +26,7 @@ function mount(config, source, assetUrl) {
   config.bindings = normalizeBindings(config.bindings);
   Object.assign(config, { place: q.has('place'), intro: q.has('intro') || config.intro });
   view.config = config;
+  if (source.ask) view.ask = (text) => source.ask(text, config.lang);
   if (assetUrl) view.assetUrl = assetUrl;
   view.registry = createRegistry([source], config.bindings);
   document.body.append(view);

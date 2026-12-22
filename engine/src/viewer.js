@@ -121,7 +121,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   let post = quality.post ?? !low;
   const r = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
   r.toneMapping = THREE.AgXToneMapping; // low quality; the post path tone-maps in the composer
-  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, low ? 1.5 : 2);
+  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, 2);
   r.setPixelRatio(dpr);
   const scene = new THREE.Scene();
   // the sky: a vertical gradient drawn behind everything (horizon at the bottom), its horizon colour is also the fog of the exterior
@@ -217,7 +217,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   // rows: the daylight (the sky through the windows), then one per lamp; k = uniform suffix; a lamp reads channel `ch` of packed texture `p`
   const rows = [{k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, p: i / 3 | 0, ch: 'rgb'[i % 3], ...l}))];
   const lightOf = id => rows.find(w => w.id === id);
-  const uni = {uAlbedo: {value: 1}, uClay: {value: 0}, tD: {value: await tex(m.daylight.texture, true)}};
+  const uni = {uAlbedo: {value: 1}, uFill: {value: 0}, uClay: {value: 0}, tD: {value: await tex(m.daylight.texture, true)}};
   const lampRows = rows.slice(1), packs = [...new Set(lampRows.map(w => w.p))];
   for (const p of packs) uni['tP' + p] = {value: await pack(lampRows.filter(w => w.p === p).map(w => w.texture))};
   for (const w of rows) {
@@ -229,7 +229,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   // MeshStandardMaterial keeps normal map, roughness and the probe; the baked sum replaces its lightmap lookup
   const mix = ['cD*texture2D(tD,uv).rgb', ...lampRows.map(w => `c${w.k}*p${w.p}.${w.ch}`)].join('+');
   const decl = 'uniform sampler2D tD;uniform vec3 cD;' + packs.map(p => `uniform sampler2D tP${p};`).join('') + lampRows.map(w => `uniform vec3 c${w.k};`).join('') +
-    `uniform float uAlbedo;uniform float uClay;vec3 mixLM(vec2 uv){${packs.map(p => `vec3 p${p}=texture2D(tP${p},uv).rgb;`).join('')}return ${mix};}\n`;
+    `uniform float uAlbedo;uniform float uFill;uniform float uClay;vec3 mixLM(vec2 uv){${packs.map(p => `vec3 p${p}=texture2D(tP${p},uv).rgb;`).join('')}return ${mix}+vec3(uFill*(1.-uClay));}\n`;
   THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
     .replace('texture2D( lightMap, vLightMapUv )', 'vec4( mixLM( vLightMapUv ), 1. )')
     .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''); // the probe is for reflections only
@@ -354,7 +354,8 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     skyTex.needsUpdate = true;
     scene.fog.color.copy(hor);
     cutU.uCap.value.setRGB(...CAP.dusk).lerp(new THREE.Color(...CAP.day), md.day).lerp(new THREE.Color(...CAP.night), md.night);
-    uni.uAlbedo.value = 1 - 0.45 * md.night;
+    uni.uAlbedo.value = 1 - 0.25 * md.night;
+    uni.uFill.value = 0.12 + 0.18 * md.night; // a soft floor of light so the furniture reads with the lamps off
     for (const w of rows) {
       const on = (w.on ? w.level : 0) * (w.id === 'daylight' ? skyK : 1); // the daylight comes in through the windows only: a room no window sees stays dark
       // whites keep LAMP_TINT of their colour; a real colour (red, blue: saturated) keeps nearly all of it, so it reads as that colour
@@ -596,7 +597,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       areas.add(mesh); draw();
       return {set(active) {mat.opacity = active ? 0.8 : 0.35; draw();}};
     },
-    addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from +y
+    addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from -y towards +x
       const h = height / 100, base = h * 0.36, loop = h - base;
       const body = new THREE.MeshStandardMaterial({color: '#c9ccd3', roughness: 0.35, metalness: 0.55, emissive: '#202228'});
       const dark = new THREE.MeshStandardMaterial({color: '#4a4e58', roughness: 0.6, metalness: 0.3, emissive: '#101116'});
