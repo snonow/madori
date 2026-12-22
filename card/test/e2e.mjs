@@ -25,6 +25,18 @@ try {
   });
   assert.ok(box.inside && box.w > 390 * 0.75, `the overview fills the screen (${JSON.stringify(box)})`);
 
+  // a phone draws at its own pixel ratio and keeps it through slow redraws (the fan animation, a dragged slider)
+  const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true });
+  await phone.goto(`${url}?demo&noext`);
+  await phone.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
+  const sharp = await phone.evaluate(async () => {
+    const v = window.madori;
+    for (let i = 0; i < 40; i++) { v.setLight(v.lamps[0].id, {}); await new Promise((r) => setTimeout(r, 80)); }
+    return { dpr: v.quality.dpr, width: document.querySelector('madori-view').shadowRoot.querySelector('canvas').width };
+  });
+  assert.deepEqual(sharp, { dpr: 3, width: 1170 });
+  await phone.close();
+
   // one lamp: its sheet, its switch
   await lamp.click();
   const sheet = page.getByRole('dialog', { name: 'Living floor', exact: true });
