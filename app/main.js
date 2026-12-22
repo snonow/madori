@@ -43,7 +43,8 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
   const poster = document.getElementById('poster')?.src; // painted by the html before any script runs
   const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90), 'light.example_bath_ceiling': { state: 'off', attributes: {} } };
-  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } }, 'fan.example_bedroom': { state: 'on', attributes: { percentage: 40, oscillating: false } } });
+  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } }, 'fan.example_bedroom': { state: 'on', attributes: { percentage: 40, oscillating: false, preset_mode: 'manual', preset_modes: ['auto', 'manual'] } },
+      'switch.example_fan_night': { state: 'off', attributes: {} }, 'sensor.example_fan_pm25': { state: '4', attributes: { unit_of_measurement: 'µg/m³' } } });
   let moving = true; // a fixed ?time= is a fixed picture (the visual test): the sensor stays on
   if (!q.has('time')) setInterval(() => mock.set('binary_sensor.example_bedroom_motion', (moving = !moving) ? 'on' : 'off'), 6000);
   const named = (id) => ({ effect: 'light', params: { name: id.replace('light.example_', '').replace('_', ' ').replace(/^./, (c) => c.toUpperCase()) } });
@@ -58,6 +59,8 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
     bindings: {
       ...Object.fromEntries(Object.keys(lamps).map((id) => [id, named(id)])),
       'fan.example_bedroom': { effect: 'fan', params: { name: 'Bedroom fan', at: [300, 500, 90] } },
+      'switch.example_fan_night': { effect: 'tint', params: { name: 'Night mode', of: 'fan.example_bedroom' } },
+      'sensor.example_fan_pm25': { effect: 'label', params: { name: 'PM2.5', of: 'fan.example_bedroom' } },
       'camera.example_living': { effect: 'camera', params: { name: 'Living room', at: [20, 285, 220], look: [300, 40], fov: 80, range: 420 } },
       'binary_sensor.example_bedroom_motion': { effect: 'presence', params: { name: 'Bedroom motion', at: [20, 535, 220], look: [400, 330], fov: 100, range: 420 } },
     },
@@ -73,9 +76,29 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
   const show = (...nodes) => document.body.replaceChildren(...nodes);
   const say = (e) => show(el('p', { className: 'note', textContent: e.message ?? String(e) }));
   // after the login the library has the address it used (auth.data.hassUrl): that is when it is stored
+  // Staying signed in: only for the Home Assistant that madori.json itself names (the owner's own setup, on the owner's origin). Any other
+  // address (?hass=, typed in) keeps its tokens in memory, as before (docs/security-review.md).
+  const TOKENS = 'madori.tokens', forget = () => localStorage.removeItem(TOKENS);
+  const kept = (config) => {
+    const mine = hassOrigin(config.hass);
+    return mine ? {
+      loadTokens: async () => { try { const t = JSON.parse(localStorage.getItem(TOKENS)); return t?.hassUrl === mine ? t : null; } catch { return null; } },
+      saveTokens: (t) => (t?.hassUrl === mine ? localStorage.setItem(TOKENS, JSON.stringify(t)) : forget()),
+    } : {};
+  };
+  const signIn = async (hassUrl, config) => {
+    const auth = await getAuth({ hassUrl, ...kept(config) });
+    // the code in the address is spent: a reload must not send it again
+    if (q.has('auth_callback')) history.replaceState(null, '', location.pathname);
+    try { if (auth.expired) await auth.refreshAccessToken(); } catch (e) {
+      if (e !== 2) throw e; // 2 = ERR_INVALID_AUTH: the session was revoked, sign in again
+      forget(); return getAuth({ hassUrl: hassUrl ?? auth.data.hassUrl, ...kept(config) });
+    }
+    return auth;
+  };
   const connect = (hassUrl) => fetch('./madori.json').then((r) => { if (!r.ok) throw new Error('madori.json not found next to this page'); return r.json(); })
     .then(async (config) => {
-      const auth = await getAuth({ hassUrl }); // goes to the Home Assistant login, or comes back from it
+      const auth = await signIn(hassUrl, config); // a kept session, or the Home Assistant login and back
       localStorage.setItem('madori.hass', auth.data.hassUrl);
       mount(config, haSource({ auth }), (path) => new URL(path, auth.data.hassUrl).href);
     }).catch(say);

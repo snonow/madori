@@ -22,6 +22,9 @@ export function createMock(initial = DEMO) {
       // a fan: oscillation changes nothing else; a speed turns it on
       if (action === 'oscillate') { t.attributes.oscillating = params.oscillating; return emit([t]); }
       if (action === 'set_percentage') { t.state = params.percentage > 0 ? 'on' : 'off'; t.attributes.percentage = params.percentage; return emit([t]); }
+      if (action === 'set_preset_mode') { t.attributes.preset_mode = params.preset_mode; return emit([t]); }
+      if (action === 'select_option') { t.state = params.option; return emit([t]); }
+      if (action === 'set_value') { t.state = String(params.value); return emit([t]); }
       const on = action === 'toggle' ? t.state !== 'on' : action === 'turn_on';
       t.state = on ? 'on' : 'off';
       if (on) {

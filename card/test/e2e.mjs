@@ -72,7 +72,12 @@ try {
   await fan.getByRole('slider').fill('70');
   await fan.getByText('70 %').first().waitFor();
   await fan.getByRole('button', { name: 'Oscillation' }).click();
-  await fan.locator('button[aria-pressed=true]').waitFor();
+  await fan.getByRole('button', { name: 'Oscillation', pressed: true }).waitFor();
+  await fan.getByRole('button', { name: 'Night mode' }).click();
+  await fan.getByRole('button', { name: 'Night mode', pressed: true }).waitFor();
+  await fan.getByRole('button', { name: 'Auto' }).click();
+  await fan.getByRole('button', { name: 'Auto', pressed: true }).waitFor();
+  await fan.getByText('4 µg/m³').waitFor();
   await fan.getByRole('switch').click();
   await fan.getByRole('switch', { checked: false }).waitFor();
   await page.keyboard.press('Escape');

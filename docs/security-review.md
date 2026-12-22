@@ -72,13 +72,15 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
   `haSource({connection})` (`sources/ha.js`). No `localStorage`, `sessionStorage`, cookie or IndexedDB use in `card/src`, `engine/src`, `sources/*.js`
   (`grep` for `localStorage|sessionStorage|document.cookie|indexedDB` over those folders finds nothing; the lab page `app/` is covered below).
 - [x] **The lab page uses the standard Home Assistant OAuth flow.** `sources/ha.js:25` calls
-  `getAuth({hassUrl})` from `home-assistant-js-websocket` 9.9.0: authorization code with PKCE, `redirect_uri` is the page
-  itself, the `client_id` is derived from the page origin by the library. No `saveTokens`/`loadTokens` is given, so the
-  access and refresh tokens stay in memory and the page signs in again on each reload.
+  `getAuth` from `home-assistant-js-websocket` 9.9.0: authorization code with PKCE, `redirect_uri` is the page
+  itself, the `client_id` is derived from the page origin by the library. For an address from `?hass=` or typed in, no
+  `saveTokens`/`loadTokens` is given: the tokens stay in memory. **For the address `madori.json` itself names**, they are kept in
+  `localStorage["madori.tokens"]` so the page does not sign in on every visit, as Home Assistant's own frontend does. Any script on
+  that origin can read them: serve such a page only from an origin you trust, behind its own login. Revoke from the HA profile.
 - What the lab page puts in browser storage:
   - `localStorage["madori.hass"]` = the Home Assistant address (`app/main.js:50`). Not a secret.
   - `sessionStorage` keys from the library, holding the OAuth state nonce for the redirect round trip (`auth.js`, removed after use).
-  - nothing else; no token.
+  - `localStorage["madori.tokens"]`, only for a `madori.json` with `hass` (above).
 - [ ] **The address comes from the URL: F3.** `app/main.js:30` reads `?hass=` before `localStorage`, `:50` stores it,
   `sources/ha.js:25` redirects the browser to `<address>/auth/authorize`. A link to the lab page with `?hass=https://attacker.example`
   sends the visitor to that host's login page, and the address is remembered for the next visit. The library checks

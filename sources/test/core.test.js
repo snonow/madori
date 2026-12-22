@@ -84,3 +84,9 @@ test("mock fan: a speed turns it on, oscillation keeps the state", async () => {
   assert.equal(t.state, "on");
   assert.deepEqual(t.attributes, { percentage: 70, oscillating: true });
 });
+
+test("a fan with modes says which, and a choice gives its value and options", () => {
+  assert.deepEqual(effectFor({ state: "on", attributes: { percentage: 30, preset_mode: "auto", preset_modes: ["auto", "manual"] } }, { effect: "fan" }),
+    { on: true, speed: 30, oscillating: undefined, preset: "auto", presets: ["auto", "manual"], available: true });
+  assert.deepEqual(effectFor({ state: "0", attributes: {} }, { effect: "choice", params: { options: [0, 30] } }), { value: "0", options: ["0", "30"], available: true });
+});

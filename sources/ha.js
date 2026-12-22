@@ -9,6 +9,9 @@ function predict(t, action, p) {
   const attributes = { ...t.attributes };
   if (action === 'oscillate') return { ...t, attributes: { ...attributes, oscillating: p.oscillating } };
   if (action === 'set_percentage') return { ...t, state: p.percentage > 0 ? 'on' : 'off', attributes: { ...attributes, percentage: p.percentage } };
+  if (action === 'set_preset_mode') return { ...t, state: 'on', attributes: { ...attributes, preset_mode: p.preset_mode } };
+  if (action === 'select_option') return { ...t, state: p.option };
+  if (action === 'set_value') return { ...t, state: String(p.value) };
   const on = action === 'toggle' ? t.state !== 'on' : action === 'turn_on';
   if (on) {
     if (p.brightness_pct != null) attributes.brightness = Math.round(p.brightness_pct * 255 / 100);
@@ -70,8 +73,7 @@ export function haSource({ connection, auth, hassUrl } = {}) {
       try {
         const c = await connect();
         const { brightness_pct, color_temp_kelvin, hs_color } = params;
-        const { percentage, oscillating } = params;
-        const data = action === 'turn_on' ? { brightness_pct, color_temp_kelvin, hs_color } : action === 'set_percentage' ? { percentage } : action === 'oscillate' ? { oscillating } : {};
+        const data = action === 'turn_on' ? { brightness_pct, color_temp_kelvin, hs_color } : action === 'turn_off' || action === 'toggle' ? {} : params;
         // JSON drops undefined fields, so absent params are simply not sent.
         await callService(c, domain, action, data, { entity_id: id });
       } catch (err) {

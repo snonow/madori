@@ -61,7 +61,7 @@ built from the entity id (`light.living_room_ceiling` gives "Living room ceiling
 | `camera` | An icon at `at`, its field of view as a soft cool sector on the floor | A sheet with its stream (Home Assistant's camera proxy, MJPEG) |
 | `presence` (motion) | Its range as a soft warm sector on the floor, brighter while it sees motion; a dot that pulses then | - |
 
-| `fan` (needs `params.at`) | A fan icon, blue while it runs | On/off, speed, oscillation |
+| `fan` (needs `params.at`) | A fan icon, blue while it runs | On/off, speed, oscillation, modes; a 3D model (`height`, `face`) that oscillates while its sheet is open. Bindings with `params.of: <the fan>` join its sheet: `tint` (a switch), `choice` (a select, or a number with `params.options`), `label` (a reading) |
 
 Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain sensors (`label`). An entity that is
 `unavailable` or `unknown` shows as a dashed dot and its sheet says so.

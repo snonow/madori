@@ -4,7 +4,7 @@
 // Things whose state changed are pushed to cb (the first call carries everything).
 
 /** @typedef {{id: string, state: string, attributes: Record<string, any>}} Thing */
-/** @typedef {{effect: 'light'|'glow'|'tint'|'label'|'presence'|'camera'|'fan', params?: Record<string, any>}} Binding */
+/** @typedef {{effect: 'light'|'glow'|'tint'|'label'|'presence'|'camera'|'fan'|'choice', params?: Record<string, any>}} Binding */
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
 
@@ -33,6 +33,8 @@ export function hsToRgb([h, s]) {
  * tint     -> {on, rgb}
  * label    -> {text}                          (state + unit)
  * fan      -> {on, speed 0-100, oscillating: boolean | undefined when the fan cannot}
+ *              (+ {preset, presets} when it has modes)
+ * choice   -> {value, options}                (a select or a number with params.options)
  * camera   -> {picture}                       (entity_picture: a still through Home Assistant's camera proxy, relative to its origin)
  * @param {Thing} thing @param {Binding} binding
  */
@@ -58,7 +60,8 @@ function effectOf(thing, binding) {
     case 'tint': return { on, rgb: p.rgb ?? [1, 1, 1] };
     case 'presence': return { present: on };
     case 'camera': return { picture: a.entity_picture };
-    case 'fan': return { on, speed: on ? (a.percentage ?? 100) : 0, oscillating: a.oscillating };
+    case 'fan': return { on, speed: on ? (a.percentage ?? 100) : 0, oscillating: a.oscillating, ...(a.preset_modes ? { preset: a.preset_mode, presets: a.preset_modes } : {}) };
+    case 'choice': return { value: state, options: (p.options ?? a.options ?? []).map(String) };
     case 'label': {
       const unit = a.unit_of_measurement;
       return { text: unit ? `${state} ${unit}` : state };
