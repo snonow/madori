@@ -206,15 +206,17 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   // the lamps' maps are grey: three of them share one texture, one per channel, so phones keep them at full size (a third of the memory)
   const pack = async ids => {
     const ims = await Promise.all(ids.map(i => gltf.parser.getDependency('texture', i).then(t => t.image)));
-    const c = Object.assign(document.createElement('canvas'), {width: ims[0].width, height: ims[0].height}), g = c.getContext('2d', {willReadFrequently: true});
-    const out = new Uint8Array(c.width * c.height * 4).fill(255);
-    ims.forEach((im, ch) => {
-      g.drawImage(im, 0, 0, c.width, c.height);
-      const px = g.getImageData(0, 0, c.width, c.height).data;
-      for (let i = 0; i < px.length; i += 4) out[i + ch] = px[i];
+    const [out, one] = [0, 1].map(() => Object.assign(document.createElement('canvas'), {width: ims[0].width, height: ims[0].height}));
+    const g = out.getContext('2d'), o = one.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, out.width, out.height);
+    g.globalCompositeOperation = 'lighter';
+    ims.forEach((im, ch) => { // keep one channel of each grey map and add them up: composited by the browser, no pixel loop
+      o.globalCompositeOperation = 'copy'; o.drawImage(im, 0, 0, one.width, one.height);
+      o.globalCompositeOperation = 'multiply'; o.fillStyle = ['#f00', '#0f0', '#00f'][ch]; o.fillRect(0, 0, one.width, one.height);
+      g.drawImage(one, 0, 0);
       im.close?.();
     });
-    return Object.assign(new THREE.DataTexture(out, c.width, c.height), opts, {magFilter: THREE.LinearFilter, needsUpdate: true});
+    return Object.assign(new THREE.CanvasTexture(out), opts, {magFilter: THREE.LinearFilter, flipY: false});
   };
   // rows: the daylight (the sky through the windows), then one per lamp; k = uniform suffix; a lamp reads channel `ch` of packed texture `p`
   const rows = [{k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, p: i / 3 | 0, ch: 'rgb'[i % 3], ...l}))];

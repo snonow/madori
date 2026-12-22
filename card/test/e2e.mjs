@@ -153,5 +153,24 @@ try {
   });
   assert.deepEqual(sharp, { dpr: 3, width: 1170 });
   await phone.close();
+
+  // a connected home keeps its last picture: shown at once on the next opening, then replaced by the 3D
+  const home = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const origin = new URL(url).origin;
+  await home.route('**/madori.json', (r) => r.fulfill({ json: { hass: origin, glb: './sample-flat.glb', bindings: {} } }));
+  await home.route('**/token.json', (r) => r.fulfill({ json: { token: 'test' } }));
+  await home.routeWebSocket(/api\/websocket/, (ws) => { // a Home Assistant that accepts anything and has nothing
+    ws.onMessage((m) => { const msg = JSON.parse(m); ws.send(JSON.stringify(msg.type === 'auth' ? { type: 'auth_ok', ha_version: '2026.1.0' } : { id: msg.id, type: 'result', success: true, result: null })); });
+    ws.send(JSON.stringify({ type: 'auth_required', ha_version: '2026.1.0' }));
+  });
+  await home.goto(url);
+  await home.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
+  await home.evaluate(() => { Object.defineProperty(document, 'visibilityState', { get: () => 'hidden' }); dispatchEvent(new Event('visibilitychange')); });
+  assert.match(await home.evaluate(() => localStorage.getItem('madori.last') ?? ''), /^data:image\/jpeg;base64,.{2000}/);
+  await home.route('**/sample-flat.glb', async (r) => { await new Promise((ok) => setTimeout(ok, 3000)); await r.continue(); });
+  await home.reload();
+  await home.locator('#poster.last').waitFor({ timeout: 2000 });
+  await home.locator('#poster').waitFor({ state: 'detached', timeout: 90000 });
+  await home.close();
 } catch (e) { failed = e; } finally { await close(); }
 if (failed) { console.error(failed); process.exit(1); }
