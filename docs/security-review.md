@@ -127,3 +127,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 1. F1: done, the KTX2 transcoder path is gone (MD-S4-02).
 2. Fix F2 and F3 in `app/` (owned by the engine/card/app work).
 3. Pin the bake tools (F5) before the first release.
+
+## token.json (optional)
+
+A host may serve `token.json` next to the page so that nobody signs in to Home Assistant a second time. The token then reaches every browser that may open the page, with all the rights of the Home Assistant user that made it. Serve it only behind a login restricted to people who already have those rights, on a path no other site serves, and revoke it in Home Assistant if in doubt. The app sends it only to the address `madori.json` names. Never commit it.
