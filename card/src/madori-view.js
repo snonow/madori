@@ -15,7 +15,6 @@ const ICON = {
   fan: html`<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="8" rx="5" ry="6"/><path d="M12 14v3M8 21h8l-1-4H9z"/></svg>`,
   back: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>`,
   turn: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5"/></svg>`,
-  home: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5L12 5l8 6.5M6.5 10v9h11v-9"/></svg>`,
   ask: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7L7 20v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></svg>`,
 };
 
@@ -344,7 +343,7 @@ export class MadoriView extends LitElement {
       ${status === 'ready' || status === 'empty' ? this._hotspots() : nothing}
       ${status === 'ready' && !this._online ? html`<div class="banner glass" role="status">${t.offline}</div>` : nothing}
       ${status === 'ready' ? html`<div class="tools">
-        ${this.config.home ? html`<a class="tool glass" href=${samePath(this.config.home, '/')} aria-label=${t.homeLink} title=${t.homeLink}>${ICON.home}</a>` : nothing}
+        ${this.config.home ? html`<a class="tool glass" href=${samePath(this.config.home, '/')} aria-label=${t.homeLink} title=${t.homeLink}>${ICON.back}</a>` : nothing}
         ${this._viewer.turn ? html`<button class="tool turn glass" aria-label=${t.turn} title=${t.turn} @click=${() => this.turn(1)}>${ICON.turn}</button>` : nothing}
         ${this.ask ? html`<button class="tool glass" aria-label=${t.ask} title=${t.ask} aria-expanded=${!!this._chat} @click=${() => (this._chat = this._chat ? null : [])}>${ICON.ask}</button>` : nothing}
       </div>` : nothing}
@@ -534,13 +533,13 @@ export class MadoriView extends LitElement {
     .tone { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
     .pill .tone { margin-right: 8px; vertical-align: -1px; }
     .chip i.tone { width: 12px; height: 12px; border: 0; }
-    .pill[aria-pressed=true], .chip[aria-pressed=true] { background: #2f6fed; }
+    .pill[aria-pressed=true], .chip[aria-pressed=true] { background: #0a84ff; }
     .choice { display: grid; gap: 6px; font-size: 13px; color: #c7c9d1; }
     .readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .readings div { display: grid; gap: 2px; padding: 10px 8px; border-radius: 16px; background: rgba(255,255,255,.08); text-align: center; min-width: 0; }
     .readings b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .readings span { font-size: 11px; line-height: 1.25; color: #c7c9d1; }
-    .fan[data-on] svg { background: #2f6fed; }
+    .fan[data-on] svg { background: #0a84ff; }
 
     /* the sheet: one room, one lamp or one camera */
     .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 460px); transform: translateX(-50%); box-sizing: border-box; max-height: 75%; overflow-y: auto;
@@ -587,7 +586,7 @@ export class MadoriView extends LitElement {
     .bubble { position: absolute; left: 12px; right: 12px; max-width: 380px; top: calc(64px + env(safe-area-inset-top)); padding: 12px; border-radius: 20px; display: grid; gap: 8px; z-index: 3; }
     .said { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; font-size: 14px; }
     .said p { margin: 0; padding: 8px 12px; border-radius: 14px; background: rgba(255,255,255,.1); justify-self: start; }
-    .said p[data-me] { justify-self: end; background: #2f6fed; }
+    .said p[data-me] { justify-self: end; background: #0a84ff; }
     .bubble form { display: flex; gap: 8px; }
     .bubble input { flex: 1; min-width: 0; border: 0; border-radius: 16px; padding: 10px 14px; background: rgba(255,255,255,.12); color: inherit; font: inherit; font-size: 16px; }
     .feed { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; display: grid; place-items: center; }
