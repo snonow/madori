@@ -46,7 +46,7 @@ quality: {low: false, post: true, pixelRatio: 2}
 | `intro` | no | `true`: open with the flight from the street (needs an exterior). Default off. |
 | `views` | no | Camera views merged over the ones baked into the GLB (`position`, `target` in cm, plan axes), for links (`?view=`). |
 | `height` | no | CSS height of the card. Default `480px`. |
-| `quality` | no | `low` (no post-processing, smaller pixel ratio; default is automatic: touch devices and 4 GB or less), `post` (post-processing), `pixelRatio`. |
+| `quality` | no | `low` (no post-processing; the screen's own pixel ratio up to 3; default is automatic: touch devices and 4 GB or less), `post` (post-processing), `pixelRatio`. |
 
 `bindings[...].params.name` sets the label of the lamp in the sheet and its accessible name. Without it the label is
 built from the entity id (`light.living_room_ceiling` gives "Living room ceiling").

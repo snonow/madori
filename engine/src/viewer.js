@@ -112,16 +112,17 @@ const cutShader = (u, cap) => s => {
  *     beside the flat in its building)}. lat/lon alone (no glb) drive the sky and night style.
  *   exteriorReady: Promise<boolean> (the exterior loads after the first frame; false = none or failed), intro() -> Promise (street -> overview,
  *   any input skips it, reduced motion jumps), flying, setTime(date|null), sun {elevation, azimuth},
- *   quality {post, dpr} + onQuality(cb) (steps down by itself when fps < 30 for 2 s; adaptive = false stops that), fps, bench(ms) -> {fps, frames}.
+ *   quality {post, dpr} + onQuality(cb) (steps down by itself when the camera moves under 30 fps for 2 s; adaptive = false stops that), fps, bench(ms) -> {fps, frames}.
  * Rejects with a readable Error when the glb is not what the bake makes or the first frame is black.
  */
 export async function createViewer({canvas, glbUrl, exterior, quality = {}, onProgress}) {
-  // low (phones, <= 4 GB): no post-processing, pixel ratio <= 1.5, half-size light maps; auto unless asked
+  // low (phones, <= 4 GB): no post-processing, half-size reflection probe; auto unless asked. Without post a phone draws at its own pixel
+  // ratio (up to 3: rendering is on demand, a still frame costs one draw); the post chain stops at 2.
   const low = quality.low ?? (matchMedia('(pointer:coarse)').matches || (navigator.deviceMemory || 8) <= 4);
   let post = quality.post ?? !low;
   const r = new THREE.WebGLRenderer({canvas, antialias: true, powerPreference: 'high-performance'});
   r.toneMapping = THREE.AgXToneMapping; // low quality; the post path tone-maps in the composer
-  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, 2);
+  let dpr = quality.pixelRatio ?? Math.min(devicePixelRatio, low ? 3 : 2);
   r.setPixelRatio(dpr);
   const scene = new THREE.Scene();
   // the sky: a vertical gradient drawn behind everything (horizon at the bottom), its horizon colour is also the fog of the exterior
@@ -165,8 +166,9 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     // the first one's depth, and most of the flat failed the depth test and vanished (the owner's recording, the old visual refs)
     if (post) composer.render(); else {r.clear(); r.render(scene, cam);}
     listeners.forEach(f => f());
-    if (adaptive) gov.tick(performance.now());
   };
+  // the governor times only back-to-back frames of a moving camera: a fan (about 20 fps by design) or a dragged slider is not a slow device
+  const moved = () => {if (adaptive) gov.tick(performance.now());};
   const resize = () => {
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
     r.setSize(w, h, false); composer.setSize(w, h); cam.aspect = w / h; cam.updateProjectionMatrix(); draw();
@@ -355,7 +357,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     scene.fog.color.copy(hor);
     cutU.uCap.value.setRGB(...CAP.dusk).lerp(new THREE.Color(...CAP.day), md.day).lerp(new THREE.Color(...CAP.night), md.night);
     uni.uAlbedo.value = 1 - 0.25 * md.night;
-    uni.uFill.value = 0.12 + 0.18 * md.night; // a soft floor of light so the furniture reads with the lamps off
+    uni.uFill.value = 0.24 + 0.06 * md.night; // a soft floor of light so the furniture reads with the lamps off and in rooms without a window
     for (const w of rows) {
       const on = (w.on ? w.level : 0) * (w.id === 'daylight' ? skyK : 1); // the daylight comes in through the windows only: a room no window sees stays dark
       // whites keep LAMP_TINT of their colour; a real colour (red, blue: saturated) keeps nearly all of it, so it reads as that colour
@@ -540,7 +542,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     const s = performance.now();
     const step = now => {
       const k = ms > 0 ? Math.min(1, (now - s) / ms) : 1;
-      sample(ease(k)); ctl.update();
+      sample(ease(k)); ctl.update(); moved();
       if (k < 1) raf = requestAnimationFrame(step); else endFlight();
     };
     endFlight = () => {cancelAnimationFrame(raf); endFlight = () => {}; ok();};
@@ -599,8 +601,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     },
     addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from -y towards +x
       const h = height / 100, base = h * 0.36, loop = h - base;
-      const body = new THREE.MeshStandardMaterial({color: '#c9ccd3', roughness: 0.35, metalness: 0.55, emissive: '#202228'});
-      const dark = new THREE.MeshStandardMaterial({color: '#4a4e58', roughness: 0.6, metalness: 0.3, emissive: '#101116'});
+      const lit = {envMap: env, envMapIntensity: m.env.gain * EXPO, fog: false}; // the flat's probe gives the metal its reflections
+      const body = new THREE.MeshStandardMaterial({color: '#dde0e6', roughness: 0.3, metalness: 0.45, emissive: '#2e3138', ...lit});
+      const holes = document.createElement('canvas'); holes.width = holes.height = 16; // the perforated filter: one hole per tile
+      const hx = holes.getContext('2d'); hx.fillStyle = '#fff'; hx.fillRect(0, 0, 16, 16); hx.fillStyle = '#555'; hx.beginPath(); hx.arc(8, 8, 4.5, 0, 7); hx.fill();
+      const mesh = Object.assign(new THREE.CanvasTexture(holes), {wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, colorSpace: THREE.SRGBColorSpace, anisotropy: 4});
+      mesh.repeat.set(36, 14);
+      const dark = new THREE.MeshStandardMaterial({color: '#858c99', map: mesh, roughness: 0.45, metalness: 0.35, emissive: '#1c1e25', ...lit});
       const glowing = new THREE.MeshBasicMaterial({color: '#4f8dff', fog: false});
       const group = new THREE.Group(), head = new THREE.Group(), parts = [];
       const add = (parent, geo, mat, y) => { const n = new THREE.Mesh(geo, mat); n.position.y = y; n.userData.treatAsOpaque = true; parent.add(n); parts.push(geo); return n; };
@@ -608,7 +615,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       add(group, new THREE.CylinderGeometry(0.095, 0.1, base * 0.3, 32), body, base * 0.85);
       const light = add(group, new THREE.TorusGeometry(0.097, 0.006, 8, 40).rotateX(Math.PI / 2), glowing, base * 0.72);
       const oval = new THREE.CatmullRomCurve3(Array.from({length: 24}, (_, i) => { const a = i / 24 * Math.PI * 2; return new THREE.Vector3(Math.cos(a) * 0.095, Math.sin(a) * loop * 0.47, 0); }), true);
-      add(head, new THREE.TubeGeometry(oval, 72, 0.028, 16, true), body, loop * 0.5);
+      add(head, new THREE.TubeGeometry(oval, 72, 0.022, 24, true).scale(1, 1, 2.2), body, loop * 0.5); // the loop is a band: deeper than it is thick
       const ring = new THREE.TubeGeometry(oval, 72, 0.005, 6, true), air = [0, 1, 2].map(() => {
         const n = add(head, ring, new THREE.MeshBasicMaterial({color: '#9fc4ff', transparent: true, opacity: 0, depthWrite: false, fog: false}), loop * 0.5);
         n.visible = false; return n;
@@ -636,7 +643,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
           if (animate && state.on) { if (!raf) { start = performance.now(); raf = requestAnimationFrame(step); } } else if (raf) still();
           draw();
         },
-        dispose() { still(); scene.remove(group); for (const g of parts) g.dispose(); body.dispose(); dark.dispose(); glowing.dispose(); for (const n of air) n.material.dispose(); },
+        dispose() { still(); scene.remove(group); for (const g of parts) g.dispose(); body.dispose(); dark.dispose(); mesh.dispose(); glowing.dispose(); for (const n of air) n.material.dispose(); },
       };
     },
     placeAt(x, y) { // the exterior moves so the point under the pixel comes under the flat's centre (same floor and rotation)
@@ -699,7 +706,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
         const p = cam.position.clone(), t = ctl.target.clone(), s = performance.now();
         let n = 0;
         const step = now => {
-          cam.position.sub(ctl.target).applyAxisAngle(UP, 0.004).add(ctl.target); ctl.update(); n++;
+          cam.position.sub(ctl.target).applyAxisAngle(UP, 0.004).add(ctl.target); ctl.update(); moved(); n++;
           if (now - s < ms) requestAnimationFrame(step);
           else {cam.position.copy(p); ctl.target.copy(t); ctl.update(); ok({fps: +(n * 1000 / (now - s)).toFixed(1), frames: n, ...this.quality});}
         };
