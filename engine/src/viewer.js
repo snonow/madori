@@ -357,7 +357,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
     scene.fog.color.copy(hor);
     cutU.uCap.value.setRGB(...CAP.dusk).lerp(new THREE.Color(...CAP.day), md.day).lerp(new THREE.Color(...CAP.night), md.night);
     uni.uAlbedo.value = 1 - 0.25 * md.night;
-    uni.uFill.value = 0.12 + 0.18 * md.night; // a soft floor of light so the furniture reads with the lamps off
+    uni.uFill.value = 0.24 + 0.06 * md.night; // a soft floor of light so the furniture reads with the lamps off and in rooms without a window
     for (const w of rows) {
       const on = (w.on ? w.level : 0) * (w.id === 'daylight' ? skyK : 1); // the daylight comes in through the windows only: a room no window sees stays dark
       // whites keep LAMP_TINT of their colour; a real colour (red, blue: saturated) keeps nearly all of it, so it reads as that colour
@@ -601,8 +601,13 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     },
     addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from -y towards +x
       const h = height / 100, base = h * 0.36, loop = h - base;
-      const body = new THREE.MeshStandardMaterial({color: '#c9ccd3', roughness: 0.35, metalness: 0.55, emissive: '#202228'});
-      const dark = new THREE.MeshStandardMaterial({color: '#4a4e58', roughness: 0.6, metalness: 0.3, emissive: '#101116'});
+      const lit = {envMap: env, envMapIntensity: m.env.gain * EXPO, fog: false}; // the flat's probe gives the metal its reflections
+      const body = new THREE.MeshStandardMaterial({color: '#dde0e6', roughness: 0.3, metalness: 0.45, emissive: '#2e3138', ...lit});
+      const holes = document.createElement('canvas'); holes.width = holes.height = 16; // the perforated filter: one hole per tile
+      const hx = holes.getContext('2d'); hx.fillStyle = '#fff'; hx.fillRect(0, 0, 16, 16); hx.fillStyle = '#555'; hx.beginPath(); hx.arc(8, 8, 4.5, 0, 7); hx.fill();
+      const mesh = Object.assign(new THREE.CanvasTexture(holes), {wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, colorSpace: THREE.SRGBColorSpace, anisotropy: 4});
+      mesh.repeat.set(36, 14);
+      const dark = new THREE.MeshStandardMaterial({color: '#858c99', map: mesh, roughness: 0.45, metalness: 0.35, emissive: '#1c1e25', ...lit});
       const glowing = new THREE.MeshBasicMaterial({color: '#4f8dff', fog: false});
       const group = new THREE.Group(), head = new THREE.Group(), parts = [];
       const add = (parent, geo, mat, y) => { const n = new THREE.Mesh(geo, mat); n.position.y = y; n.userData.treatAsOpaque = true; parent.add(n); parts.push(geo); return n; };
@@ -610,7 +615,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       add(group, new THREE.CylinderGeometry(0.095, 0.1, base * 0.3, 32), body, base * 0.85);
       const light = add(group, new THREE.TorusGeometry(0.097, 0.006, 8, 40).rotateX(Math.PI / 2), glowing, base * 0.72);
       const oval = new THREE.CatmullRomCurve3(Array.from({length: 24}, (_, i) => { const a = i / 24 * Math.PI * 2; return new THREE.Vector3(Math.cos(a) * 0.095, Math.sin(a) * loop * 0.47, 0); }), true);
-      add(head, new THREE.TubeGeometry(oval, 72, 0.028, 16, true), body, loop * 0.5);
+      add(head, new THREE.TubeGeometry(oval, 72, 0.022, 24, true).scale(1, 1, 2.2), body, loop * 0.5); // the loop is a band: deeper than it is thick
       const ring = new THREE.TubeGeometry(oval, 72, 0.005, 6, true), air = [0, 1, 2].map(() => {
         const n = add(head, ring, new THREE.MeshBasicMaterial({color: '#9fc4ff', transparent: true, opacity: 0, depthWrite: false, fog: false}), loop * 0.5);
         n.visible = false; return n;
@@ -638,7 +643,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
           if (animate && state.on) { if (!raf) { start = performance.now(); raf = requestAnimationFrame(step); } } else if (raf) still();
           draw();
         },
-        dispose() { still(); scene.remove(group); for (const g of parts) g.dispose(); body.dispose(); dark.dispose(); glowing.dispose(); for (const n of air) n.material.dispose(); },
+        dispose() { still(); scene.remove(group); for (const g of parts) g.dispose(); body.dispose(); dark.dispose(); mesh.dispose(); glowing.dispose(); for (const n of air) n.material.dispose(); },
       };
     },
     placeAt(x, y) { // the exterior moves so the point under the pixel comes under the flat's centre (same floor and rotation)
