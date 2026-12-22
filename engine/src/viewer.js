@@ -101,7 +101,7 @@ const cutShader = (u, cap) => s => {
  *   setLight(id, {on, intensity, rgb}), setPost(on), pick(x, y) -> lampId|null, roomAt(x, y) -> view name, project(pos) -> {x, y, visible}
  *   (visible: in frame and not behind a wall), flyTo({position, target}, ms), onRender(cb), dispose().  x, y are canvas pixels.
  *   rooms [{name, rect, parent?}] (parent: the room a zone belongs to), focus(room|null, {insets: {top, right, bottom, left} px kept clear, ms})
- *   -> Promise (frames the room with its zones, or the whole flat, in the rest of the screen), highlight(room|null, {hover}) (a soft tint on its
+ *   -> Promise (frames the room with its zones, or the whole flat, in the rest of the screen), highlight(room|null, {hover}) (an edge around its
  *   floors; hover: the fainter one), stop + turn(1|-1) (the viewpoint stop, a quarter turn; focus again to fly there), clay (true: every surface
  *   grey, the light alone), addArea({at: [x, y] cm, range: cm, look?: [x, y],
  *   fov?: deg, rgb}) -> {set(active)} (a soft sector on the floor: a camera's field of view, a motion sensor's range), sunOn,
@@ -326,24 +326,28 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   frameAll();
   const set = ({position, target}) => {cam.position.copy(toThree(position)); ctl.target.copy(toThree(target)); ctl.update();};
   set(views.Overview);
-  // the selected room: a soft light tint on its floors; the room under the pointer (hover, press): a fainter one
-  const tintGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  // the selected room: a thin accent edge around its floors; the room under the pointer (hover, press): a fainter one. Never a fill: a veil on
+  // the floor reads as a light coming on, at night most of all
+  const edgeGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), EDGE = 0.035; // m
   const tinter = opacity => {
-    const mat = new THREE.MeshBasicMaterial({color: '#fff', transparent: true, opacity, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4});
+    const mat = new THREE.MeshBasicMaterial({color: '#0a84ff', transparent: true, opacity, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4});
     const g = new THREE.Group();
     scene.add(g);
     return rs => {
       g.clear();
       for (const [x, y, w, d] of rs) {
-        const t = new THREE.Mesh(tintGeo, mat);
-        t.renderOrder = 1; t.userData.treatAsOpaque = true; // N8AO: a flat tint on the floor, not a transparent layer to blend (that path smears the frame)
-        t.scale.set(w / 100, 1, d / 100); t.position.copy(toThree([x + w / 2, y + d / 2, flat.min.y * 100 + 1]));
-        g.add(t);
+        const W = w / 100, D = d / 100, c = toThree([x + w / 2, y + d / 2, flat.min.y * 100 + 1]);
+        for (const [sx, sz, dx, dz] of [[W, EDGE, 0, (D - EDGE) / 2], [W, EDGE, 0, (EDGE - D) / 2], [EDGE, D, (W - EDGE) / 2, 0], [EDGE, D, (EDGE - W) / 2, 0]]) {
+          const t = new THREE.Mesh(edgeGeo, mat);
+          t.renderOrder = 1; t.userData.treatAsOpaque = true; // N8AO: a flat mark on the floor, not a transparent layer to blend (that path smears the frame)
+          t.scale.set(sx, 1, sz); t.position.set(c.x + dx, c.y, c.z + dz);
+          g.add(t);
+        }
       }
       draw();
     };
   };
-  const tintSel = tinter(0.16), tintHover = tinter(0.08);
+  const tintSel = tinter(0.8), tintHover = tinter(0.4);
   // device areas: a soft sector on the floor, brightest at the device (the halo texture, centred on the sector's apex)
   const areas = new THREE.Group();
   scene.add(areas);

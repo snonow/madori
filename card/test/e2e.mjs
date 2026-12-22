@@ -140,6 +140,19 @@ try {
   await strict.goto(`${url}?demo&noext`);
   await strict.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
   assert.deepEqual(violations, [], 'the viewer broke under the strict CSP');
+  // selecting a room marks its edge only: the floor keeps the light it has (a veil would read as a lamp coming on)
+  const [plain, picked] = await strict.evaluate(() => {
+    const v = window.madori, c = document.querySelector('madori-view').shadowRoot.querySelector('canvas');
+    const [x, y, w, d] = v.rooms.find((r) => r.name === 'Living room').rect;
+    const points = [0.2, 0.35, 0.5, 0.65, 0.8].flatMap((i) => [0.2, 0.35, 0.5, 0.65, 0.8].map((j) => v.project([x + w * i, y + d * j, 1])));
+    return [null, 'Living room'].map((room) => {
+      v.highlight(room);
+      const g = Object.assign(document.createElement('canvas'), { width: c.width, height: c.height }).getContext('2d'); g.drawImage(c, 0, 0); // readable in the task that drew it
+      return points.map((p) => [...g.getImageData(Math.round(p.x * c.width / c.clientWidth), Math.round(p.y * c.height / c.clientHeight), 1, 1).data].join());
+    });
+  });
+  assert.ok(plain.some((px) => px !== '0,0,0,0'), 'the floor was read');
+  assert.deepEqual(picked, plain);
   console.log('e2e ok');
 
   // a phone draws at its own pixel ratio and keeps it through slow redraws (the fan animation, a dragged slider)
