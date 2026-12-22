@@ -484,7 +484,7 @@ export class MadoriView extends LitElement {
       border: 1px solid rgba(255,255,255,.1); border-top-color: rgba(255,255,255,.22); box-shadow: 0 12px 40px rgba(0,0,0,.4); }
     @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .glass { background: #1c1e26; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: #fff6; } }
     button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-    :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+    :focus-visible { outline: 2px solid #b6a0fb; outline-offset: 2px; }
     svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .pill { min-height: 44px; padding: 0 16px; border-radius: 999px; border: 0; background: rgba(255,255,255,.1); white-space: nowrap; flex: none;
       transition: transform 100ms ease-out, background 150ms; }
@@ -515,7 +515,7 @@ export class MadoriView extends LitElement {
     .time { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; }
     .ic { display: grid; color: #ffd27a; }
     .clock { min-width: 64px; min-height: 44px; border: 0; background: none; font-variant-numeric: tabular-nums; font-weight: 600; text-align: right; padding: 0 6px; }
-    .clock:not([data-live])::after { content: ' ↺'; color: #8ab4ff; }
+    .clock:not([data-live])::after { content: ' ↺'; color: #b6a0fb; }
     .scenes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; }
     .scenes::-webkit-scrollbar { display: none; }
 
@@ -533,13 +533,13 @@ export class MadoriView extends LitElement {
     .tone { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
     .pill .tone { margin-right: 8px; vertical-align: -1px; }
     .chip i.tone { width: 12px; height: 12px; border: 0; }
-    .pill[aria-pressed=true], .chip[aria-pressed=true] { background: #0a84ff; }
+    .pill[aria-pressed=true], .chip[aria-pressed=true] { background: #8555e7; }
     .choice { display: grid; gap: 6px; font-size: 13px; color: #c7c9d1; }
     .readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
     .readings div { display: grid; gap: 2px; padding: 10px 8px; border-radius: 16px; background: rgba(255,255,255,.08); text-align: center; min-width: 0; }
     .readings b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
     .readings span { font-size: 11px; line-height: 1.25; color: #c7c9d1; }
-    .fan[data-on] svg { background: #0a84ff; }
+    .fan[data-on] svg { background: #8555e7; }
 
     /* the sheet: one room, one lamp or one camera */
     .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 460px); transform: translateX(-50%); box-sizing: border-box; max-height: 75%; overflow-y: auto;
@@ -557,7 +557,7 @@ export class MadoriView extends LitElement {
     .chip:active { transform: scale(.96); }
     .chip i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.55); }
     .chip[data-on] i { background: #ffd27a; border-color: #ffd27a; box-shadow: 0 0 6px #ffd27a; }
-    .up { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; padding: 6px 8px 6px 0; margin: -6px 0; color: #8ab4ff; font-size: 14px; }
+    .up { display: inline-flex; align-items: center; gap: 2px; border: 0; background: none; padding: 6px 8px 6px 0; margin: -6px 0; color: #b6a0fb; font-size: 14px; }
     .up svg { width: 16px; height: 16px; }
     .x { width: 36px; height: 36px; border: 0; border-radius: 50%; background: rgba(255,255,255,.1); font-size: 20px; line-height: 1; flex: none; }
     .switch { width: 54px; height: 32px; border: 0; padding: 2px; border-radius: 16px; background: rgba(255,255,255,.18); flex: none; transition: background 200ms; position: relative; }
@@ -586,7 +586,7 @@ export class MadoriView extends LitElement {
     .bubble { position: absolute; left: 12px; right: 12px; max-width: 380px; top: calc(64px + env(safe-area-inset-top)); padding: 12px; border-radius: 20px; display: grid; gap: 8px; z-index: 3; }
     .said { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; font-size: 14px; }
     .said p { margin: 0; padding: 8px 12px; border-radius: 14px; background: rgba(255,255,255,.1); justify-self: start; }
-    .said p[data-me] { justify-self: end; background: #0a84ff; }
+    .said p[data-me] { justify-self: end; background: #8555e7; }
     .bubble form { display: flex; gap: 8px; }
     .bubble input { flex: 1; min-width: 0; border: 0; border-radius: 16px; padding: 10px 14px; background: rgba(255,255,255,.12); color: inherit; font: inherit; font-size: 16px; }
     .feed { position: relative; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; display: grid; place-items: center; }
