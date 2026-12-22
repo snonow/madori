@@ -84,7 +84,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
     ],
   }, mock);
 } else {
-  document.getElementById('poster')?.remove();
+  document.querySelector('#poster:not(.last)')?.remove(); // the last view (index.html) stays until the home is drawn
   const el = (tag, props, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids); return n; };
   const show = (...nodes) => document.body.replaceChildren(...nodes);
   const say = (e) => show(el('p', { className: 'note', textContent: e.message ?? String(e) }));
