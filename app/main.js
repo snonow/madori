@@ -22,6 +22,15 @@ view.addEventListener('madori-ready', (e) => {
   window.madoriReady = true;
 });
 
+// leaving a connected home keeps a picture of it (this browser only) for the next opening. The canvas is only readable right after a draw.
+addEventListener('visibilitychange', () => {
+  const v = window.madori, canvas = view.shadowRoot?.querySelector('canvas');
+  if (document.visibilityState !== 'hidden' || !v || !canvas || !localStorage.getItem('madori.hass') || q.has('demo')) return;
+  const off = v.onRender(() => { try { localStorage.setItem('madori.last', canvas.toDataURL('image/jpeg', 0.8)); } catch {} });
+  v.highlight(null); // draws once
+  off();
+});
+
 function mount(config, source, assetUrl) {
   config.bindings = normalizeBindings(config.bindings);
   Object.assign(config, { place: q.has('place'), intro: q.has('intro') || config.intro });
@@ -30,15 +39,18 @@ function mount(config, source, assetUrl) {
   if (assetUrl) view.assetUrl = assetUrl;
   view.registry = createRegistry([source], config.bindings);
   document.body.append(view);
-  view.updateComplete.then(() => document.getElementById('poster')?.remove());
+  const poster = document.getElementById('poster');
+  if (poster?.className !== 'last') view.updateComplete.then(() => poster?.remove());
+  else view.addEventListener('madori-ready', () => setTimeout(() => poster.remove(), 150)); // past the first drawn frames
 }
 
 // An address given in the page address (?hass=) is never followed on its own: a link must not be able to send you to a login page. It is shown,
 // and you press Connect. The address is remembered only after the login worked, and a remembered one connects at once.
 const stored = localStorage.getItem('madori.hass'), fromUrl = q.get('hass'), callback = q.has('auth_callback');
 // The setup's own madori.json may name the Home Assistant ({"hass": url}): it is served next to the page by the same owner, so it is followed.
+const setup = q.has('demo') ? null : fetch('./madori.json'); // asked once, for the address below and for the config
 const own = q.has('demo') || stored || fromUrl || callback || q.has('connect') ? null
-  : hassOrigin(await fetch('./madori.json').then((r) => (r.ok ? r.json() : null)).then((c) => c?.hass).catch(() => null));
+  : hassOrigin(await setup.then((r) => (r.ok ? r.clone().json() : null)).then((c) => c?.hass).catch(() => null));
 if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)) { // the public lab: no Home Assistant address given, so the sample flat
   // the sample flat (examples/sample-flat.yaml): five lamps, a camera (its stream is the poster, a still) and a motion sensor that comes and goes
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
@@ -79,7 +91,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
   // after the login the library has the address it used (auth.data.hassUrl): that is when it is stored
   // Staying signed in: only for the Home Assistant that madori.json itself names (the owner's own setup, on the owner's origin). Any other
   // address (?hass=, typed in) keeps its tokens in memory, as before (docs/security-review.md).
-  const TOKENS = 'madori.tokens', forget = () => localStorage.removeItem(TOKENS);
+  const TOKENS = 'madori.tokens', forget = () => { localStorage.removeItem(TOKENS); localStorage.removeItem('madori.last'); };
   const kept = (config) => {
     const mine = hassOrigin(config.hass);
     return mine ? {
@@ -107,7 +119,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
     }
     return auth;
   };
-  const connect = (hassUrl) => fetch('./madori.json').then((r) => { if (!r.ok) throw new Error('madori.json not found next to this page'); return r.json(); })
+  const connect = (hassUrl) => (setup ?? fetch('./madori.json')).then((r) => { if (!r.ok) throw new Error('madori.json not found next to this page'); return r.json(); })
     .then(async (config) => {
       const auth = await signIn(hassUrl, config); // a kept session, or the Home Assistant login and back
       localStorage.setItem('madori.hass', auth.data.hassUrl);
