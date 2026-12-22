@@ -574,7 +574,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     lamps, views, rooms, sunOn,
     lights: rows,
     focus(name, {insets, ms = 800} = {}) {
-      const r = room(name) && boxOf(rectsOf(name)), v = fit(r ? [r[0] - 30, r[1] - 30, r[2] + 60, r[3] + 60] : flatRect, insets); // a room with a little of what is around it
+      const r = Array.isArray(name) ? name : room(name) && boxOf(rectsOf(name)), v = fit(r ? [r[0] - 30, r[1] - 30, r[2] + 60, r[3] + 60] : flatRect, insets); // a room with a little of what is around it
       return flyTo(v, ms);
     },
     highlight(name, {hover = false} = {}) {(hover ? tintHover : tintSel)(room(name) ? rectsOf(name) : []);}, // a room's floors, with its zones
@@ -595,6 +595,48 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       mesh.userData.treatAsOpaque = true; // as the floor tint
       areas.add(mesh); draw();
       return {set(active) {mat.opacity = active ? 0.8 : 0.35; draw();}};
+    },
+    addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from +y
+      const h = height / 100, base = h * 0.36, loop = h - base;
+      const body = new THREE.MeshStandardMaterial({color: '#c9ccd3', roughness: 0.35, metalness: 0.55, emissive: '#202228'});
+      const dark = new THREE.MeshStandardMaterial({color: '#4a4e58', roughness: 0.6, metalness: 0.3, emissive: '#101116'});
+      const glowing = new THREE.MeshBasicMaterial({color: '#4f8dff', fog: false});
+      const group = new THREE.Group(), head = new THREE.Group(), parts = [];
+      const add = (parent, geo, mat, y) => { const n = new THREE.Mesh(geo, mat); n.position.y = y; n.userData.treatAsOpaque = true; parent.add(n); parts.push(geo); return n; };
+      add(group, new THREE.CylinderGeometry(0.1, 0.11, base * 0.7, 32), dark, base * 0.35); // filter
+      add(group, new THREE.CylinderGeometry(0.095, 0.1, base * 0.3, 32), body, base * 0.85);
+      const light = add(group, new THREE.TorusGeometry(0.097, 0.006, 8, 40).rotateX(Math.PI / 2), glowing, base * 0.72);
+      const oval = new THREE.CatmullRomCurve3(Array.from({length: 24}, (_, i) => { const a = i / 24 * Math.PI * 2; return new THREE.Vector3(Math.cos(a) * 0.095, Math.sin(a) * loop * 0.47, 0); }), true);
+      add(head, new THREE.TubeGeometry(oval, 72, 0.028, 16, true), body, loop * 0.5);
+      const ring = new THREE.TubeGeometry(oval, 72, 0.005, 6, true), air = [0, 1, 2].map(() => {
+        const n = add(head, ring, new THREE.MeshBasicMaterial({color: '#9fc4ff', transparent: true, opacity: 0, depthWrite: false, fog: false}), loop * 0.5);
+        n.visible = false; return n;
+      });
+      head.position.y = base; group.add(head);
+      group.position.copy(toThree([at[0], at[1], flat.min.y * 100]));
+      group.rotation.y = THREE.MathUtils.degToRad(face);
+      scene.add(group);
+      let raf = 0, state = {}, start = 0;
+      const still = () => { cancelAnimationFrame(raf); raf = 0; head.rotation.y = 0; for (const n of air) n.visible = false; };
+      const step = now => {
+        raf = requestAnimationFrame(step);
+        if (now - (step.last ?? 0) < 40) return; // ~25 frames a second is enough for a fan
+        step.last = now;
+        const s = (now - start) / 1000, speed = 0.35 + (state.speed ?? 0) / 100;
+        head.rotation.y = state.oscillating ? Math.sin(s * 0.9) * 0.6 : 0;
+        air.forEach((n, i) => { const k = (s * speed + i / 3) % 1; n.visible = true; n.position.z = k * 0.55; n.scale.set(1 + k * 0.5, 1 + k * 0.15, 1); n.material.opacity = 0.55 * (1 - k); });
+        draw();
+      };
+      draw();
+      return {
+        set(next, {animate = false} = {}) {
+          state = next ?? {};
+          light.visible = !!state.on;
+          if (animate && state.on) { if (!raf) { start = performance.now(); raf = requestAnimationFrame(step); } } else if (raf) still();
+          draw();
+        },
+        dispose() { still(); scene.remove(group); for (const g of parts) g.dispose(); body.dispose(); dark.dispose(); glowing.dispose(); for (const n of air) n.material.dispose(); },
+      };
     },
     placeAt(x, y) { // the exterior moves so the point under the pixel comes under the flat's centre (same floor and rotation)
       if (!ext) return null;

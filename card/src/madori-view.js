@@ -68,6 +68,7 @@ export class MadoriView extends LitElement {
       viewer.onContextLost?.((e) => { this._error = e; });
       this._offRender = viewer.onRender(() => this._follow());
       const areas = Object.fromEntries(this._devices.filter((d) => d.kind !== 'fan').map((d) => [d.entity, viewer.addArea?.({ at: d.at, range: d.range, look: d.look, fov: d.fov, rgb: d.kind === 'camera' ? [0.55, 0.75, 1] : [1, 0.7, 0.3] })]));
+      this._fans = Object.fromEntries(this._devices.filter((d) => d.kind === 'fan').map((d) => [d.entity, viewer.addFan?.({ at: d.at, height: d.height, face: d.face })]));
       this._offReg = this.registry.subscribe((effects) => {
         for (const [entity, fx] of Object.entries(effects)) {
           for (const l of viewer.lamps) if (l.entity === entity) viewer.setLight(l.id, fx);
@@ -93,16 +94,20 @@ export class MadoriView extends LitElement {
     } catch (e) { this._error = e; }
   }
 
-  _stop() { this._offReg?.(); this._offRender?.(); this._offStatus?.(); this._viewer?.dispose(); this._viewer = undefined; }
+  _stop() { this._offReg?.(); this._offRender?.(); this._offStatus?.(); for (const f of Object.values(this._fans ?? {})) f?.dispose(); this._fans = {}; this._viewer?.dispose(); this._viewer = undefined; }
 
-  updated() { if (this._viewer) this._follow(); } // new hotspots start at the right place, not (0, 0)
+  updated() {
+    if (!this._viewer) return;
+    this._follow();
+    for (const [entity, fan] of Object.entries(this._fans ?? {})) fan?.set(this._fx[entity], { animate: this._sel?.device === entity && !reduced() }); // it moves while its sheet is open
+  } // new hotspots start at the right place, not (0, 0)
 
   // ---- what is on the plan
   get _lamps() { return this._viewer ? boundLamps(this._viewer.lamps, this.config.bindings) : []; }
   get _rooms() { return this._viewer?.rooms ?? []; }
   get _devices() {
     return Object.entries(this.config?.bindings ?? {}).filter(([, b]) => b.params?.at && (['camera', 'presence', 'fan'].includes(b.effect)))
-      .map(([entity, b]) => ({ entity, kind: b.effect === 'presence' ? 'motion' : b.effect, at: b.params.at, look: b.params.look, fov: b.params.fov ?? (b.effect === 'camera' ? 90 : 360), range: b.params.range ?? 300 }));
+      .map(([entity, b]) => ({ entity, kind: b.effect === 'presence' ? 'motion' : b.effect, at: b.params.at, look: b.params.look, fov: b.params.fov ?? (b.effect === 'camera' ? 90 : 360), range: b.params.range ?? 300, height: b.params.height, face: b.params.face }));
   }
   _roomOf(pos) { return roomOf(pos, this._rooms); }
   /** Lamps the selection drives: one lamp, or every bound lamp of the room. */
@@ -152,7 +157,8 @@ export class MadoriView extends LitElement {
     if (!v?.focus || v.flying) return;
     const room = this._sel?.room ?? (this._sel?.lamp ? this._roomOf(v.lamps.find((l) => l.id === this._sel.lamp).position) : this._sel?.device ? this._roomOf(this._devices.find((d) => d.entity === this._sel.device).at) : null);
     v.highlight(room); v.highlight(null, { hover: true });
-    return v.focus(room, { insets: this._insets(), ms });
+    const fan = this._sel?.device && this._devices.find((d) => d.entity === this._sel.device && d.kind === 'fan');
+    return v.focus(fan ? [fan.at[0] - 70, fan.at[1] - 70, 140, 140] : room, { insets: this._insets(), ms }); // a fan is looked at closely
   }
   /** To the next viewpoint stop (d = 1 or -1): the overview, or the selected room, seen a quarter turn further round. */
   turn(d) {
@@ -164,7 +170,8 @@ export class MadoriView extends LitElement {
     this._sel = sel; this._cam = sel?.device ? 'loading' : undefined;
     await this.updateComplete;
     this._frame(flightMs(reduced()));
-    if (sel) this.renderRoot.querySelector('.sheet')?.focus({ preventScroll: true });
+    const sheet = this.renderRoot.querySelector('.sheet');
+    if (sel) { sheet.scrollTop = 0; sheet.focus({ preventScroll: true }); }
   }
   _back() { const from = this._sel; this._select(null).then(() => from?.lamp && this.renderRoot.querySelector(`.hs[data-key="l:${from.lamp}"]`)?.focus()); }
 
@@ -228,6 +235,26 @@ export class MadoriView extends LitElement {
     this._preview(lamps, { on: true, ...(kind === 'brightness' ? { intensity: value / 100 } : { rgb: kind === 'kelvin' ? kelvinToRgb(value) : hsToRgb([value, 100]) }) });
     const t = this._timers, k = kind + key; clearTimeout(t[k]);
     t[k] = setTimeout(() => this._send(lamps.map((l) => [l.entity, ...actionFor(kind, value)])), kind === 'hue' ? 0 : 120);
+  }
+  _extra(entity, kind, value) { // a switch, a select or a number that belongs to a device (params.of)
+    const before = this._fx[entity];
+    this._fx = { ...this._fx, [entity]: { ...before, ...(kind === 'on' || kind === 'off' ? { on: kind === 'on' } : { value: String(value) }) } };
+    return this._send([[entity, ...(kind === 'on' || kind === 'off' ? actionFor(kind) : actionFor(kind, value))]]);
+  }
+  _preset(entity, preset) { this._fx = { ...this._fx, [entity]: { ...this._fx[entity], preset, on: true } }; return this._send([[entity, ...actionFor('preset', preset)]]); }
+
+  /** Everything of a fan beyond on/off and speed: its modes, then the bindings that name it (params.of): switches, choices, readings. */
+  _fanExtras(entity, fx) {
+    const t = this._t, b = this.config.bindings, mine = Object.entries(b).filter(([, x]) => x.params?.of === entity);
+    const of = (effect) => mine.filter(([e, x]) => x.effect === effect && this._fx[e] && this._fx[e].available !== false);
+    const word = (v) => t.values[v] ?? v;
+    const toggles = of('tint'), choices = of('choice'), readings = of('label');
+    return html`
+      ${fx.presets ? html`<div class="chips" role="group" aria-label=${t.mode}>${fx.presets.map((p) => html`<button class="chip" aria-pressed=${fx.preset === p} @click=${() => this._preset(entity, p)}>${word(p)}</button>`)}</div>` : nothing}
+      <div class="chips">${fx.oscillating == null ? nothing : html`<button class="chip" aria-pressed=${fx.oscillating} @click=${() => this._fan(entity, 'oscillate', !fx.oscillating)}>${t.oscillate}</button>`}
+        ${toggles.map(([e, x]) => html`<button class="chip" aria-pressed=${this._fx[e].on} @click=${() => this._extra(e, this._fx[e].on ? 'off' : 'on')}>${name(e, x)}</button>`)}</div>
+      ${choices.map(([e, x]) => html`<div class="choice"><span>${name(e, x)}</span><div class="chips" role="group" aria-label=${name(e, x)}>${this._fx[e].options.filter((o) => o === this._fx[e].value || !x.params.hide?.includes(o)).map((o) => html`<button class="chip" aria-pressed=${o === this._fx[e].value} @click=${() => this._extra(e, e.startsWith('number.') ? 'number' : 'select', o)}>${x.params.labels?.[o] ?? o}</button>`)}</div></div>`)}
+      ${readings.length ? html`<div class="readings" role="group" aria-label=${t.air}>${readings.map(([e, x]) => html`<div><b>${word(this._fx[e].text)}</b><span>${name(e, x)}</span></div>`)}</div>` : nothing}`;
   }
   _white(w) { this._k = w.kelvin; this._set('kelvin', w.kelvin); this._set('brightness', w.brightness); }
   _fan(entity, kind, value) {
@@ -338,7 +365,7 @@ export class MadoriView extends LitElement {
       if (live) fan = fx;
       body = !live ? nothing : html`<label><span>${t.speed} <output>${fx.speed} %</output></span><input class="strip level" type="range" min="0" max="100" step="10" .value=${String(fx.speed)}
           @input=${(e) => this._fan(s.device, 'speed', +e.target.value)}></label>
-        ${fx.oscillating == null ? nothing : html`<button class="pill" aria-pressed=${fx.oscillating} @click=${() => this._fan(s.device, 'oscillate', !fx.oscillating)}>${t.oscillate}</button>`}`;
+        ${this._fanExtras(s.device, fx)}`;
     } else if (s.device) {
       const fx = this._fx[s.device], pic = fx?.picture, url = pic && (this.assetUrl ?? ((p) => p))(pic.replace('/api/camera_proxy/', '/api/camera_proxy_stream/'));
       title = name(s.device, b[s.device]); sub = pic?.includes('/api/camera_proxy/') ? t.live : t.still;
@@ -368,7 +395,7 @@ export class MadoriView extends LitElement {
     }
     const m = fan ? { on: fan.on } : group, toggle = fan || group?.available > 0;
     const entity = s.device ?? (s.lamp ? this._selLamps[0]?.entity : null);
-    return html`<section class="glass sheet" role="dialog" aria-label=${title} tabindex="-1" @keydown=${(e) => e.key === 'Escape' && this._back()}>
+    return html`<section class="glass sheet" ?data-short=${s.device && b[s.device].effect === 'fan'} role="dialog" aria-label=${title} tabindex="-1" @keydown=${(e) => e.key === 'Escape' && this._back()}>
       <header @pointerdown=${this._grab} @pointermove=${this._drag} @pointerup=${this._drop} @pointercancel=${this._drop}>
         <i class="grabber" aria-hidden="true"></i>
         <div class="title"><h2>${title}</h2><div class="sub">${sub}</div></div>
@@ -453,7 +480,12 @@ export class MadoriView extends LitElement {
     .tone { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.35); }
     .pill .tone { margin-right: 8px; vertical-align: -1px; }
     .chip i.tone { width: 12px; height: 12px; border: 0; }
-    .pill[aria-pressed=true] { background: #2f6fed; }
+    .pill[aria-pressed=true], .chip[aria-pressed=true] { background: #2f6fed; }
+    .choice { display: grid; gap: 6px; font-size: 13px; color: #c7c9d1; }
+    .readings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .readings div { display: grid; gap: 2px; padding: 10px 8px; border-radius: 16px; background: rgba(255,255,255,.08); text-align: center; min-width: 0; }
+    .readings b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .readings span { font-size: 11px; line-height: 1.25; color: #c7c9d1; }
     .fan[data-on] svg { background: #2f6fed; }
 
     /* the sheet: one room, one lamp or one camera */
@@ -507,6 +539,8 @@ export class MadoriView extends LitElement {
     .banner, .toast { position: absolute; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); box-sizing: border-box; padding: 10px 16px; border-radius: 16px; font-size: 14px; white-space: pre-wrap; }
     .banner { top: calc(28px + env(safe-area-inset-top)); color: #ffd9a0; } .toast { top: calc(76px + env(safe-area-inset-top)); -webkit-user-select: text; user-select: text; }
     .muted { margin: 0; color: #c7c9d1; }
+
+    .sheet[data-short] { max-height: 56%; align-content: start; } /* the device stays in sight above its own sheet; the rest scrolls */
 
     /* a phone on its side: the sheet docks to the right, the flat keeps the rest */
     @media (orientation: landscape) and (max-height: 540px) {

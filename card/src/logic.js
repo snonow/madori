@@ -23,6 +23,9 @@ export function actionFor(kind, value) {
     case 'kelvin': return ['turn_on', { color_temp_kelvin: Math.max(KELVIN.min, Math.min(KELVIN.max, Math.round(value))) }];
     case 'speed': return value > 0 ? ['set_percentage', { percentage: Math.min(100, Math.round(value)) }] : ['turn_off', {}];
     case 'oscillate': return ['oscillate', { oscillating: !!value }];
+    case 'preset': return ['set_preset_mode', { preset_mode: value }];
+    case 'select': return ['select_option', { option: value }];
+    case 'number': return ['set_value', { value: Number(value) }];
     case 'hue': return ['turn_on', { hs_color: [((Math.round(value) % 360) + 360) % 360, 100] }];
     default: throw new Error(`unknown action kind: ${kind}`);
   }
@@ -124,13 +127,13 @@ const STRINGS = {
     offline: 'Home Assistant is unreachable. Showing the last known state.', noReply: (n) => `${n} light${n > 1 ? 's' : ''} did not respond.`, retry: 'Try again',
     camera: 'Camera', live: 'Live', still: 'Still image', streamError: 'The camera stream did not load.', motion: 'Motion', clear: 'Clear', startError: "Couldn't start the 3D view",
     empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:',
-    home: 'Home', turn: 'Turn the view', rooms: 'Rooms', whites: { relax: 'Relax', read: 'Read', focus: 'Concentrate', energize: 'Energise' }, fan: 'Fan', speed: 'Speed', oscillate: 'Oscillation', more: 'Details in Home Assistant', fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
+    home: 'Home', turn: 'Turn the view', rooms: 'Rooms', whites: { relax: 'Relax', read: 'Read', focus: 'Concentrate', energize: 'Energise' }, fan: 'Fan', speed: 'Speed', oscillate: 'Oscillation', more: 'Details in Home Assistant', mode: 'Mode', air: 'Air and filters', values: { auto: 'Auto', manual: 'Manual', good: 'Good', fair: 'Fair', poor: 'Poor', very_poor: 'Very poor', severe: 'Severe' }, fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
   fr: { lights: (n, lit) => `${n} lumière${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} allumée${lit > 1 ? 's' : ''}` : ''}`, on: 'Allumé', off: 'Éteint', brightness: 'Luminosité',
     white: 'Blanc chaud ↔ froid', colour: 'Couleur', hues: ['Rouge', 'Ambre', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose'], allOff: 'Tout éteindre', time: 'Heure du jour', now: 'Revenir à maintenant', close: 'Fermer',
     loading: 'Chargement du logement…', unavailable: 'Indisponible pour le moment', offline: 'Home Assistant est injoignable. Dernier état connu affiché.',
     noReply: (n) => `${n} lumière${n > 1 ? 's n’ont' : ' n’a'} pas répondu.`, retry: 'Réessayer', camera: 'Caméra', live: 'Direct', still: 'Image fixe',
     streamError: 'Le flux de la caméra ne s’est pas chargé.', motion: 'Mouvement', clear: 'Calme', startError: 'La vue 3D n’a pas pu démarrer',
     empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :',
-    home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
+    home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', mode: 'Mode', air: 'Air et filtres', values: { auto: 'Auto', manual: 'Manuel', good: 'Bon', fair: 'Moyen', poor: 'Mauvais', very_poor: 'Très mauvais', severe: 'Sévère' }, fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
 };
 export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;
