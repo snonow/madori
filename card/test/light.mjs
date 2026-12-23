@@ -66,6 +66,20 @@ try {
   console.log(`09:30 -> 13:30: ${up.length * 4} px brighter around ${u.map(Math.round)}, ${down.length * 4} px darker around ${v.map(Math.round)}: ${moved.toFixed(0)} px apart`);
   check(up.length > 50 && down.length > 50 && moved > 25, `the sun patch did not move between 09:30 and 13:30`);
 
+  // 2. night, lamps off: the fill light follows the baked occlusion, so the foot of a wall is darker than the middle of the room (a flat
+  // fill drew both the same, and furniture floated)
+  await open('time=2026-12-01T23:00Z');
+  await allOff();
+  await page.waitForTimeout(300);
+  const strip = (off) => page.evaluate((off) => { // floor points `off` cm from the bedroom's walls
+    const [x, y, w, d] = window.madori.rooms.find((r) => r.name === 'Bedroom').rect, out = [];
+    for (let t = 0.1; t < 0.95; t += 0.02) for (const p of [[x + w * t, y + off, 1], [x + w * t, y + d - off, 1], [x + off, y + d * t, 1], [x + w - off, y + d * t, 1]]) { const q = window.madori.project(p); if (q.visible) out.push([q.x, q.y]); }
+    return out;
+  }, off);
+  const foot = lin(median(await luma(await strip(9)))), open_ = lin(median(await luma(await strip(110)))), contact = foot / open_;
+  console.log(`night, lamps off: floor light at the foot of the walls against the open floor ${contact.toFixed(2)}`);
+  check(contact < 0.85, `the fill light is flat: no contact shadow at the foot of the walls (${contact.toFixed(2)})`);
+
   // 3. viewpoint stops: a swipe turns the overview; the flat stays whole on screen at every stop
   await open('time=2026-12-01T15:55Z');
   const box = () => page.evaluate(() => {
