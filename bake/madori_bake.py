@@ -14,9 +14,10 @@ Optional yaml keys for real homes (all default to the old behaviour):
   lamps[]     lumens (default 800; 800 lm = 200 Blender watts), beam (deg: a spot cone, the lumens are focused into it)
   furniture[] wall: true hangs a `tv` on the wall; kind `noren` takes panels (default 2), kind `closet` is a built-in wardrobe
   doors[]     open (deg, default 72; 0 = closed), hinge (start | end: the jamb at the low or high end along the wall), swing (1 | -1:
-              the leaf opens toward +y / +x across the wall, or the other side)
+              the leaf opens toward +y / +x across the wall, or the other side), leaf (false: an empty opening, no leaf drawn)
+  windows[]   curtain (false: none; put your own with kind `curtain`)
   lamps[]     fixture bar (a light bar on a wall: length cm, facing [dx, dy] the way it shines), dome (a flush ceiling light);
-              size: a globe's diameter (cm, default 26)
+              size: the diameter of a globe (cm, default 26) or of a shade (default 22)
   presets     name: [sRGB hex, roughness, metallic?] materials of your own (style.palette sets the colour only)
   style.cut   material names the dollhouse cuts with the walls (what clads them: wall tiles)
   finish      logical surface (plaster, ceiling, trim, wood, tile, sofa...) -> another palette name (a preset: its real finish)
@@ -43,6 +44,7 @@ EXPOSURE, MAX_MEDIAN = 2.6, 0.6  # radiance -> display, calibrated on examples/s
                                  # (of the texels the viewer shows: the outside of the walls and the ceiling hardly count since DENSITY)
 ROOM_DAY = 0.5  # the daylight map is scaled so that the floor of the brightest window-lit room has this median (level 1, a clear noon): one
                 # exposure for the whole flat, so a room no window sees stays dark (ADR 9)
+AO_REACH = 0.7  # m: how far the ambient occlusion map looks
 WATTS_800 = 200  # Blender watts of an 800 lm lamp
 # light map island scale before packing: furniture is seen close and has small shadows, big walls and floors are smooth, what the viewer
 # never shows from its bake (the outside of the walls, faces against a wall, the ceiling seen from above) gets almost nothing
@@ -55,6 +57,24 @@ def inside(p, boxes, m=0.0):
     """p (x, y cm) strictly inside one of the boxes (x0, y0, x1, y1 cm) shrunk by m cm: m > 0 keeps a face lying on a box's side
     (float noise puts its centre a hair inside) out."""
     return any(a + m < p[0] < c - m and b + m < p[1] < d - m for a, b, c, d in boxes)
+
+
+def wall_ends(walls, i, t0):
+    """(lo, hi) cm: where wall i's box ends along its axis. Half a thickness past its end points, so corners close; but a wall along x that
+    ends on a wall along y at least as thick stops 1 cm inside it: two walls filling the same corner have coplanar faces, and one of
+    the two bakes black."""
+    th = lambda w: w[4] if len(w) > 4 else t0
+    ax, ay, bx, by, *_ = walls[i]
+    t, horiz = th(walls[i]), ay == by
+    ends = []
+    for e, sg in zip(sorted((ax, bx) if horiz else (ay, by)), (-1, 1)):
+        d = t / 2
+        for w in walls if horiz else []:
+            if w[0] == w[2] and w[1] != w[3] and abs(w[0] - e) < 1 and th(w) >= t \
+                    and min(w[1], w[3]) - th(w) / 2 <= ay - t / 2 and max(w[1], w[3]) + th(w) / 2 >= ay + t / 2:
+                d = 1 - th(w) / 2
+        ends.append(e + sg * d)
+    return ends
 
 
 def boxes(cfg):
@@ -132,7 +152,7 @@ def drive():
             "models": {f["model"]: fetch_model(f["model"]) for f in cfg.get("furniture", []) if f.get("model") in models}}
     (out / "scene.json").write_text(json.dumps(cfg))
     subprocess.run(["blender", "-b", "-P", __file__, "--", str(out / "scene.json"), str(out)], check=True)
-    pack(out, cfg["name"], ["daylight", *[l["id"] for l in cfg["lamps"]], "env"])
+    pack(out, cfg["name"], ["daylight", *[l["id"] for l in cfg["lamps"]], "ao", "env"])
 
 
 def pack(out, name, maps):
@@ -159,7 +179,7 @@ def pack(out, name, maps):
     binc += b"\0" * (-len(binc) % 4)
     j["buffers"][0]["byteLength"] = len(binc)
     ex = json.loads((out / "extras.json").read_text())
-    for d in [ex["madori"]["daylight"], ex["madori"]["env"], *ex["madori"]["lamps"].values()]:
+    for d in [ex["madori"]["daylight"], ex["madori"]["ao"], ex["madori"]["env"], *ex["madori"]["lamps"].values()]:
         d["texture"] = tex_of[d["texture"]]
     j["asset"]["extras"] = ex
     js = json.dumps(j, separators=(",", ":")).encode()
@@ -190,14 +210,14 @@ def build():
         return tuple(x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4 for x in c) + (1,)
 
     # one realistic look (ADR 7): real material colours (sRGB hex, roughness, metallic), matte, no image texture; the viewer adds a
-    # cheap procedural detail per material (`pattern`: planks, grain, tiles, weave, ribs) and a soft grade. frame/curtain/rail are the
+    # cheap procedural detail per material (`pattern`: planks, grain, tiles, weave, ribs, reed) and a soft grade. frame/curtain/rail are the
     # parts of walls and openings the viewer cuts down in the dollhouse view. yaml style.palette recolours, presets add their own.
     PLAIN = {"plaster": ("#ebe6de", 0.85), "ceiling": ("#efebe4", 0.9), "trim": ("#f3f0ea", 0.6), "frame": ("#f3f0ea", 0.6),
              "parquet": ("#b8875a", 0.7), "tile": ("#c9c3b8", 0.5), "wood": ("#c48a55", 0.7), "laminate": ("#ece8e1", 0.7),
              "sofa": ("#7d8d99", 0.9), "bed": ("#f3f1ec", 0.9), "rug": ("#cdbb9f", 0.95), "curtain": ("#eeebe4", 0.9),
              "ceramic": ("#f3f1ed", 0.4), "leaf": ("#557d4a", 0.8), "ink": ("#2b2d31", 0.8), "clay": ("#b4673f", 0.8),
              "metal": ("#8c8f94", 0.4, 0.7), "rail": ("#8c8f94", 0.4, 0.7), "brass": ("#b8955a", 0.4, 1),
-             "black": ("#1f2023", 0.5), "screen": ("#0d0e11", 0.3), "radiator": ("#f2f1ed", 0.4)}
+             "black": ("#1f2023", 0.5), "screen": ("#0d0e11", 0.3), "radiator": ("#f2f1ed", 0.4), "mirror": ("#cfd8da", 0.12, 0.9)}
     PATTERN = {"radiator": "ribs", "parquet": "planks", "wood": "grain", "tile": "tiles", "sofa": "weave", "bed": "weave", "rug": "weave", "curtain": "weave"}
     style = cfg.get("style", {})
     PATTERN |= style.get("pattern", {})
@@ -271,10 +291,11 @@ def build():
     holes = [dict(o, sill=o.get("sill", 0), door=True) for o in cfg.get("doors", [])] + \
             [dict(o, sill=o.get("sill", 90), door=False) for o in cfg.get("windows", [])]
     glass, air, skies = [], [], []  # air: the openings (cm boxes x0, y0, z0, x1, y1, z1); skies: the outer windows (sky panels)
-    for ax, ay, bx, by, *tw in cfg["walls"]:  # optional 5th item: this wall's thickness (cm)
+    for wi, (ax, ay, bx, by, *tw) in enumerate(cfg["walls"]):  # optional 5th item: this wall's thickness (cm)
         T = tw[0] if tw else T0
         horiz = ay == by
         a0, a1 = sorted((ax, bx) if horiz else (ay, by))
+        w0, w1 = wall_ends(cfg["walls"], wi, T0)
         p = ay if horiz else ax
         ext = (min(ys), max(ys)) if horiz else (min(xs), max(xs))
         sides = [1 if p == ext[0] else -1] if p in ext else [1, -1]  # sides that face a room
@@ -301,7 +322,7 @@ def build():
         on = sorted(((h["at"][0] if horiz else h["at"][1], h) for h in holes
                      if abs((h["at"][1] if horiz else h["at"][0]) - p) < 1 and a0 <= (h["at"][0] if horiz else h["at"][1]) <= a1),
                     key=lambda t: t[0])
-        cur, prev = a0 - T / 2, {0, H}
+        cur, prev = w0, {0, H}
         spans, l0 = [], a0 - T / 2  # skirting runs under windows, stops at doors
         for c, h in on:
             lo, hi = c - h["w"] / 2, c + h["w"] / 2
@@ -321,6 +342,8 @@ def build():
                     e0, e1 = face(s, 0, 1.7)
                     along(lo - 7, hi + 7, e0, e1, top, top + 7, "frame", 0.2)
                 # the leaf: hinged at the start (low) or end jamb, on the face of the side it opens to, `open` degrees (0: closed)
+                if h.get("leaf") is False:
+                    continue
                 end, sw = h.get("hinge") == "end", h.get("swing", 1)
                 base, sg = (0, 1) if horiz else (math.pi / 2, -1)  # along the wall; + turns toward +across
                 hz = (hi - 2 if end else lo + 2, p + sw * (T / 2 - 2))
@@ -343,12 +366,14 @@ def build():
                 for s in sides:
                     e0, e1 = face(s, 0, 6)
                     along(lo - 5, hi + 5, e0, e1, h["sill"] - 1, h["sill"] + 2.5, "frame", 0.4)
+                    if h.get("curtain") is False:
+                        continue
                     e = p + s * (T / 2 + 2)  # sheers drawn open, from the rail to 2 cm above the floor
                     drape(lo - 45, lo - 5, e, s, 2, H - 13, horiz)
                     drape(hi + 5, hi + 45, e, s, 2, H - 13, horiz)
                     e0, e1 = face(s, 4, 6)
                     along(lo - 50, hi + 50, e0, e1, H - 14, H - 12, "rail", 0.3)
-        seg(cur, a1 + T / 2, prev)
+        seg(cur, w1, prev)
         spans.append((l0, a1 + T / 2))
         for s in sides:  # skirting
             e0, e1 = face(s, 0, 1.2)
@@ -373,10 +398,23 @@ def build():
             box(cx0, y1 - 26, 42, cx1, y1 - 14, h - 6, "sofa", 4)      # back cushions
 
     def table(x0, y0, x1, y1, h):
-        box(x0, y0, h - 3, x1, y1, h, "wood", 0.6)
-        legs(x0, y0, x1, y1, h - 3, "wood", 5, 5)
+        m, t, s = F[0].get("material", "wood"), F[0].get("top_h", 3), F[0].get("leg", 5)  # a heavy table: a thick top, square legs at the corners
+        box(x0, y0, h - t, x1, y1, h, m, 0.6)
+        legs(x0, y0, x1, y1, h - t, m, 5 if s <= 5 else 1, s)
 
     def bed(x0, y0, x1, y1, h):
+        if F[0].get("drawers"):  # a storage bed: a closed base with drawers on both long sides, a low board at the head
+            m, n, zb = F[0].get("material", "laminate"), F[0]["drawers"], h - 24
+            box(x0, y0, 3, x1, y1 - 4, zb, m, 0.5)
+            for i in range(n):
+                a, b = y0 + 2 + (y1 - y0 - 8) * i / n, y0 + (y1 - y0 - 8) * (i + 1) / n
+                for e0, e1 in ((x0 - 1.2, x0), (x1, x1 + 1.2)):
+                    box(e0, a, 7, e1, b, zb - 9, m, 0.3)
+            box(x0 - 1, y1 - 4, 0, x1 + 1, y1, h + 12, "wood", 0.5)
+            box(x0 + 3, y0 + 2, zb, x1 - 3, y1 - 5, h - 6, "bed", 4)
+            box(x0 + 1, y0 + 1, h - 10, x1 - 1, y1 - 62, h, F[0].get("duvet", "sofa"), 4)
+            box(x0 + 22, y1 - 48, h - 6, x1 - 22, y1 - 10, h + 5, "bed", 5)
+            return
         box(x0, y0, 10, x1, y1, 26, "wood", 0.6)                       # low oak platform
         box(x0 + 6, y0 + 6, 0, x1 - 6, y1 - 6, 10, "ink", 0.3)         # shadow gap
         box(x0 - 2, y1 - 6, 10, x1 + 2, y1, 95, "sofa", 3)             # linen headboard
@@ -472,7 +510,7 @@ def build():
             box(a + 0.6, c - 0.2, 0, a + (x1 - x0) / n - 0.6, c + 0.2, h - 1, F[0].get("material", "curtain"), 0)
 
     def closet(x0, y0, x1, y1, h):  # built-in wardrobe filling a recess: two white sliding doors on offset tracks, a head track. Part of the
-        box(x0, y0 + 4, 0, x1, y1, h, "plaster", 0)                    # walls: the dollhouse cuts it with them (plaster, frame)
+        box(x0, y0 + 4, 0.5, x1, y1, h, "plaster", 0)                  # walls: the dollhouse cuts it with them (plaster, frame); off the floor, or both flicker
         mid = (x0 + x1) / 2
         for d0, d1, e in ((x0 + 0.5, mid + 1, y0 + 2), (mid - 1, x1 - 0.5, y0)):  # the right door in front, 2 cm overlap
             box(d0, e, 1, d1, e + 2, h - 4, "frame", 0.3)
@@ -492,14 +530,108 @@ def build():
         box(x0, y0, h, x1, y0 + 1.2, h + 60, "tile", 0.3)                # splashback
 
     def plant(x0, y0, x1, y1, h):
-        cx, cy = (x0 + x1) / 200, (y0 + y1) / 200
-        solid("cone", "ceramic", Matrix.Translation((cx, cy, 0.15)), cap_ends=True, segments=24, radius1=0.12, radius2=0.17, depth=0.3)
+        k = min(1, h / 60)  # a small plant is a small pot too
+        B = Matrix.Translation(((x0 + x1) / 200, (y0 + y1) / 200, ZO[0] / 100)) @ Matrix.Scale(k, 4)
+        h /= k
+        solid("cone", "ceramic", B @ Matrix.Translation((0, 0, 0.15)), cap_ends=True, segments=24, radius1=0.12, radius2=0.17, depth=0.3)
         for i in range(8):
-            M = Matrix.Translation((cx, cy, 0.3)) @ Matrix.Rotation(i * 0.785, 4, "Z") @ Matrix.Rotation(math.radians(18 + 9 * (i % 3)), 4, "X") \
+            M = B @ Matrix.Translation((0, 0, 0.3)) @ Matrix.Rotation(i * 0.785, 4, "Z") @ Matrix.Rotation(math.radians(18 + 9 * (i % 3)), 4, "X") \
                 @ Matrix.Translation((0, 0, 0.28)) @ Matrix.Diagonal((1, 0.28, 0.85 + 0.15 * (i % 2), 1))
             solid("cone", "leaf", M, cap_ends=True, segments=10, radius1=0.09, radius2=0.0, depth=(h - 25) / 100 * 0.9)
 
-    kinds = dict(rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed,
+    def cuts(v, lo, hi):  # n equal parts or a list of proportions -> the parts' limits between lo and hi
+        v = [1] * v if isinstance(v, int) else v
+        return [lo + (hi - lo) * sum(v[:i]) / sum(v) for i in range(len(v) + 1)]
+
+    def cabinet(x0, y0, x1, y1, h):  # flat fronts in a grid (doors, drawers), or open compartments; an optional worktop
+        f = F[0]
+        m, front, base = f.get("material", "laminate"), f.get("front", f.get("material", "laminate")), f.get("base", 0)
+        if base:
+            box(x0 + 2, y0 + 5, 0, x1 - 2, y1 - 1, base, "ink", 0.2)
+        if f.get("top"):
+            box(x0 - 0.2, y0 - 2.5, h - 3.8, x1 + 0.2, y1, h, f["top"], 0.4)
+            h -= 3.8
+        t, op = 1.8, f.get("open", [])
+        xs, zs = cuts(f.get("cols", 1), x0 + t / 2, x1 - t / 2), cuts(f.get("rows", 1), base + t / 2, h - t / 2)
+        cells = [(i, j) for i in range(len(xs) - 1) for j in range(len(zs) - 1)]
+        op = set(cells) if op is True else {tuple(c) for c in op}
+        if op:  # panels; the boards a hair behind the uprights so no two faces are coplanar
+            for x in xs:
+                box(x - t / 2, y0, base, x + t / 2, y1, h, m, 0.2)
+            for z in zs:
+                box(x0 + t / 2, y0 + 0.1, z - t / 2 + 0.05, x1 - t / 2, y1 - 0.1, z + t / 2 - 0.05, m, 0.2)
+            box(x0 + t / 2, y1 - 1, base + t / 2, x1 - t / 2, y1 - 0.2, h - t / 2, m, 0)
+        else:
+            box(x0, y0, base, x1, y1, h, m, 0.4)
+        for i, j in cells:
+            if (i, j) in op:
+                continue
+            a, b, c, d = xs[i] - t / 2 * (i == 0) + 0.2, xs[i + 1] + t / 2 * (i == len(xs) - 2) - 0.2, zs[j] + 0.2, zs[j + 1] - 0.2
+            box(a, y0 - 1.8, c, b, y0, d, front, 0.3)
+            if f.get("handles", True):
+                w = min(b - a - 6, 32) / 2
+                box((a + b) / 2 - w, y0 - 3.4, d - 5, (a + b) / 2 + w, y0 - 1.8, d - 3.8, f.get("handle", "metal"), 0.2)
+
+    def rack(x0, y0, x1, y1, h):  # an open frame: four posts, `levels` boards
+        m, n = F[0].get("material", "metal"), F[0].get("levels", 3)
+        for a in (x0, x1 - 2):
+            for b in (y0, y1 - 2):
+                box(a, b, 0, a + 2, b + 2, h, m, 0.2)
+        for i in range(n):
+            z = 8 + (h - 10) * i / max(1, n - 1)
+            box(x0 + 0.3, y0 + 0.3, z, x1 - 0.3, y1 - 0.3, z + 1.8, F[0].get("board", m), 0.2)
+
+    def leg(ax, ay, bx, by, h, r=1.6, m="wood"):  # a round leg from the floor (a) to z = h (b), splayed
+        a, b = Vector((ax, ay, ZO[0])) / 100, Vector((bx, by, h + ZO[0])) / 100
+        solid("cone", m, Matrix.Translation((a + b) / 2) @ (b - a).to_track_quat("Z", "Y").to_matrix().to_4x4(), cap_ends=True, segments=12,
+              radius1=r / 125, radius2=r / 100, depth=(b - a).length)
+
+    def chair(x0, y0, x1, y1, h):  # a shell chair: one moulded shell on four splayed wood legs; seat at 55 % of the height
+        m, z, cx, cy = F[0].get("material", "sofa"), h * 0.55, (x0 + x1) / 2, (y0 + y1) / 2
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                leg(cx + sx * (x1 - x0) * 0.42, cy + sy * (y1 - y0) * 0.44, cx + sx * (x1 - x0) * 0.22, cy + sy * (y1 - y0) * 0.24, z - 2)
+        box(x0 + 4, y0 + 2, z - 3, x1 - 4, y1 - 5, z + 1, m, 1.9, seg=3)
+        pv = Vector((cx, y1 - 7, z + ZO[0])) / 100
+        box(x0 + 4, y1 - 9, z - 2, x1 - 4, y1 - 6, h, m, 1.4, Matrix.Translation(pv) @ Matrix.Rotation(math.radians(-10), 4, "X") @ Matrix.Translation(-pv), seg=3)
+        for sx in (-1, 1):  # the sides rise into arms
+            pv = Vector((cx + sx * ((x1 - x0) / 2 - 5), cy, z + ZO[0])) / 100
+            box(pv.x * 100 - 1.4, cy - (y1 - y0) * 0.2, z - 2, pv.x * 100 + 1.4, y1 - 6, z + (h - z) * 0.55, m, 1.3,
+                Matrix.Translation(pv) @ Matrix.Rotation(math.radians(sx * 10), 4, "Y") @ Matrix.Translation(-pv), seg=3)
+
+    def stool(x0, y0, x1, y1, h):  # a round seat on three splayed legs
+        cx, cy, r = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2
+        solid("cone", "wood", Matrix.Translation((cx / 100, cy / 100, (h - 1.2 + ZO[0]) / 100)), cap_ends=True, segments=32, radius1=r / 100, radius2=r / 100, depth=0.024)
+        for i in range(3):
+            c, q = math.cos(i * 2.0944 + 0.5), math.sin(i * 2.0944 + 0.5)
+            leg(cx + c * r * 0.95, cy + q * r * 0.95, cx + c * r * 0.6, cy + q * r * 0.6, h - 2.3)
+
+    def mirror(x0, y0, x1, y1, h):  # an oval mirror in a thin frame, hung flat on the wall behind it
+        for m, k, e in ((F[0].get("material", "wood"), 1, 0), ("mirror", 0.94, 0.3)):  # the glass a hair proud of the frame
+            solid("cone", m, Matrix.Translation(Vector(((x0 + x1) / 2, (y0 + y1) / 2 - e, h / 2 + ZO[0])) / 100)
+                  @ Matrix.Diagonal(((x1 - x0) * k / 100, (y1 - y0) / 100, h * k / 100, 1)) @ Matrix.Rotation(math.pi / 2, 4, "X"),
+                  cap_ends=True, segments=48, radius1=0.5, radius2=0.5, depth=1)
+
+    def wc(x0, y0, x1, y1, h):  # close-coupled: a foot, an oval bowl with its lid, the cistern at the back
+        cx, d = (x0 + x1) / 2, y1 - y0
+        def oval(w, l, y, z0, z1, k=1.0):
+            solid("cone", "ceramic", Matrix.Translation(Vector((cx, y, (z0 + z1) / 2 + ZO[0])) / 100) @ Matrix.Diagonal((w / 100, l / 100, 1, 1)),
+                  cap_ends=True, segments=32, radius1=0.5 * k, radius2=0.5, depth=(z1 - z0) / 100)
+        box(cx - 11, y0 + d * 0.25, 0, cx + 11, y1 - 4, 30, "ceramic", 3, seg=3)
+        oval((x1 - x0) * 0.96, d * 0.68, y0 + d * 0.34, 18, 40, 0.6)
+        oval(x1 - x0, d * 0.7, y0 + d * 0.35, 40.4, 43.4)
+        box(x0, y1 - 18, 38, x1, y1 - 1, h, "ceramic", 2, seg=3)
+
+    def basin(x0, y0, x1, y1, h):  # a washbasin top: a rim around a sunken bowl, the tap at the back
+        m, z = F[0].get("material", "ceramic"), h * 0.35
+        box(x0, y0, 0, x1, y1, z, m, 0.3)
+        for a, b, c, d in ((x0, y0, x1, y0 + 4), (x0, y1 - 10, x1, y1), (x0, y0 + 4, x0 + 6, y1 - 10), (x1 - 6, y0 + 4, x1, y1 - 10)):
+            box(a, b, z, c, d, h, m, 0.3)
+        cx = (x0 + x1) / 2
+        box(cx - 1.5, y1 - 7, h, cx + 1.5, y1 - 4, h + 14, "metal", 0.5)
+        box(cx - 1.2, y1 - 17, h + 11, cx + 1.2, y1 - 6, h + 13, "metal", 0.4)
+
+    kinds = dict(cabinet=cabinet, rack=rack, chair=chair, stool=stool, mirror=mirror, wc=wc, basin=basin, rug=rug, throw=throw, books=books, floorlamp=floorlamp, tablelamp=tablelamp, pendant=pendant, sofa=sofa, table=table, bed=bed,
                  nightstand=nightstand, wardrobe=wardrobe, counter=counter, plant=plant, tv=tv, radiator=radiator, towel_radiator=towel_radiator,
                  armchair=armchair, curtain=curtain, noren=noren, closet=closet)
     kinds["block"] = None  # a plain box of f["material"]
@@ -774,6 +906,15 @@ def build():
         raw[name] = render_exr(SIZE, SIZE, img)
         bpy.data.images.remove(img)
         print(f"baked {name}: {time.time() - t0:.0f} s", flush=True)
+    # how open each spot is within AO_REACH (1: nothing near): the viewer's fill light follows it, so furniture stands on the floor
+    img = bpy.data.images.new("raw_ao", SIZE, SIZE, float_buffer=True)
+    for n in bake_nodes:
+        n.image = img
+    world.light_settings.distance, sc.cycles.samples = AO_REACH, max(SAMPLES, 64)
+    bpy.ops.object.bake(type="AO", margin=8, margin_type="EXTEND")
+    sc.cycles.samples = SAMPLES
+    ao = render_exr(SIZE, SIZE, img)
+    bpy.data.images.remove(img)
     print(f"bake total {SIZE}px x {SAMPLES} samples, {len(raw)} maps: {time.time() - t0:.0f} s", flush=True)
 
     # exposure: absolute, so lumens matter (a dim flat stays dim), but never brighter than a median of MAX_MEDIAN with everything on,
@@ -824,7 +965,9 @@ def build():
     maps = {}
     for name, a in raw.items():
         maps[name] = {"gain": png(name, a, SIZE, SIZE, gray=name != "daylight") * (ks / k if name == "daylight" else 1), "texture": name}
-    del raw
+    ao, half = ao.reshape(SIZE // 2, 2, SIZE // 2, 2, 3).mean((1, 3)).reshape(-1, 3), SIZE // 2  # soft: half the size is enough
+    maps["ao"] = {"gain": png("ao", ao, half, half, gray=True) / k, "texture": "ao"}  # a ratio, not a light: no exposure
+    del raw, ao
 
     # fixtures (emissive shades), glass: made after the bake so they do not block the lamps
     for n in bake_nodes:
@@ -864,7 +1007,7 @@ def build():
                                 verts=bmesh.ops.create_cone(bg, cap_ends=True, segments=32, radius1=0.08, radius2=0.08, depth=0.02)["verts"])
         else:  # table lamp: frustum shade around the light
             bmesh.ops.transform(bg, matrix=Matrix.Translation(Vector((x, y, z)) / 100),
-                                verts=bmesh.ops.create_cone(bg, cap_ends=False, segments=32, radius1=0.11, radius2=0.08, depth=0.2)["verts"])
+                                verts=bmesh.ops.create_cone(bg, cap_ends=False, segments=32, radius1=l.get("size", 22) / 200, radius2=l.get("size", 22) / 275, depth=l.get("size", 22) / 110)["verts"])
         me2 = bpy.data.meshes.new("fixture_" + l["id"])
         bg.to_mesh(me2)
         bg.free()
@@ -915,7 +1058,7 @@ def build():
     (out / "extras.json").write_text(json.dumps({"madori": {
         "daylight": dict(maps["daylight"], level=1),
         "lamps": {l["id"]: dict(maps[l["id"]], rgb=rgbs[l["id"]], level=l.get("level", 1), at=l["at"], entity=l.get("entity", "")) for l in cfg["lamps"]},
-        "env": {"texture": "env", "gain": gain},
+        "ao": maps["ao"], "env": {"texture": "env", "gain": gain},
         "patterns": {n: PATTERN[n] for n in slots if n in PATTERN}, "cut": style.get("cut", []),
         "camera": cfg["camera"], "views": cfg.get("views", {}),
         "rooms": [{"name": r.get("name", r.get("id", "")), "rect": r["rect"], **({"in": names[r["in"]]} if r.get("in") else {})} for r in cfg["rooms"]]}}))

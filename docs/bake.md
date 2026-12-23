@@ -21,10 +21,11 @@ layout checks, for example `MADORI_SIZE=256 MADORI_SAMPLES=4`.
 Pipeline: Blender builds the geometry with flat palette colours (style A, no image textures) and bakes one diffuse light map
 per lamp (grey) plus a daylight map (the sky through the windows only: a sky panel outside each outer window, the world black) and a
 reflection probe with Cycles, each denoised by OIDN guided by baked albedo and normals ([ADR 9](adr/0009-window-light-live-sun.md));
+an ambient occlusion map (how open each spot is within 70 cm) shapes the viewer's fill light, so furniture stands on the floor;
 the sun is not baked, the viewer draws it live. Light map islands get their texels by what they are (furniture more, the outside of the
 walls and the ceiling almost none). glTF-Transform compresses the meshes with Meshopt; the light maps are 8-bit sRGB WebP (a gain per map
 in `asset.extras.madori`), which browsers decode natively, appended to the file. The bake prints each room's daylight floor median
-against the brightest room. The sample bake is 1.33 MB; the 2048 px, 512 sample bake took 367 s on a GTX 1650.
+against the brightest room. The sample bake is 1.51 MB; the 2048 px, 512 sample bake took 367 s on a GTX 1650.
 
 ## GPU or CPU
 
