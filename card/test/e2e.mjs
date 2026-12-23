@@ -25,6 +25,10 @@ try {
   });
   assert.ok(box.inside && box.w > 390 * 0.75, `the overview fills the screen (${JSON.stringify(box)})`);
 
+  // the dock shows two whole room cards on a phone, none cut in the middle of its switch
+  const cards = await engine(() => { const g = document.querySelector('madori-view').shadowRoot.querySelector('.cards'), e = g.getBoundingClientRect(); return [...g.children].map((c) => c.getBoundingClientRect()).filter((c) => c.left >= e.left - 1 && c.right <= e.right + 1).length; });
+  assert.ok(cards >= 2, `two whole room cards in the dock (${cards})`);
+
   // one lamp: its sheet, its switch
   await lamp.click();
   const sheet = page.getByRole('dialog', { name: 'Living floor', exact: true });

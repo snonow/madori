@@ -519,9 +519,9 @@ export class MadoriView extends LitElement {
     .scenes { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; }
     .scenes::-webkit-scrollbar { display: none; }
 
-    .cards { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; border-radius: 18px; }
+    .cards { display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; overscroll-behavior: contain; touch-action: pan-x; border-radius: 18px; }
     .cards::-webkit-scrollbar { display: none; }
-    .card { position: relative; isolation: isolate; flex: 1 0 156px; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 6px; padding: 6px 10px 2px 12px;
+    .card { position: relative; isolation: isolate; box-sizing: border-box; flex: 1 0 calc(50% - 14px); min-width: 0; scroll-snap-align: start; display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 6px; padding: 6px 10px 2px 12px;
       border-radius: 18px; background: rgba(255,255,255,.08); touch-action: pan-x; }
     .card::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--tint); opacity: var(--a, 0); z-index: -1; transition: opacity 200ms; }
     .card .name { display: grid; justify-items: start; min-width: 0; min-height: 44px; align-content: center; border: 0; background: none; padding: 0; text-align: left; text-shadow: 0 1px 4px rgba(0,0,0,.5); }

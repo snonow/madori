@@ -22,3 +22,11 @@ FLAT = {"height": 250, "wall": 10, "walls": [[0, 0, 400, 0], [0, 0, 0, 300]], "d
                       {"id": "rod", "kind": "block", "material": "wood", "at": [200, 0], "size": [80, 2, 2], "z": 200}]}    # across the doorway, inside the opening
 assert set(clashes(FLAT)) == {("bed", "table"), ("shelf", "wall 0")}, clashes(FLAT)
 print("clashes ok")
+
+from madori_bake import wall_ends
+L = [[0, 0, 400, 0, 22], [0, 0, 0, 300, 22], [400, 0, 400, 300, 7.2]]
+# the corner at (0, 0) belongs to the wall along y: the other stops 1 cm inside it (both filled it, and one of two coplanar faces baked black);
+# at (400, 0) the wall along y is thinner and cannot close the corner alone
+assert wall_ends(L, 0, 10) == [10, 411], wall_ends(L, 0, 10)
+assert wall_ends(L, 1, 10) == [-11, 311]
+print("wall ends ok")

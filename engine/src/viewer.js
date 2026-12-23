@@ -11,6 +11,7 @@ import {sunPosition} from '../../exterior/sun.js';
 import {smoothstep, frame, isCut, cutHeight, mood, governor, stepDown} from './util.js';
 
 const GRADE = new THREE.Color(1, 0.99, 0.955); // a touch warm, applied to every light (ADR 7)
+const CONTACT = 0.5; // low quality has no screen-space occlusion: the baked one deepens the contact shadows instead, by this much
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
 const LAMP_TINT = 0.55; // share of a lamp's colour kept (the rest is white): 2700 K reads warm without turning the matte palette orange
 // yaml (x, y, z) cm <-> three (x, z, -y) m
@@ -55,9 +56,9 @@ vW = (modelMatrix * vec4(transformed, 1.)).xyz;
 #endif`);
   s.fragmentShader = 'varying vec3 vW;\n' + s.fragmentShader;
 };
-// cheap procedural detail on the real colours (ADR 7), in world space (m). uPat: 0 none, 1 planks, 2 grain, 3 tiles, 4 weave, 5 ribs.
+// cheap procedural detail on the real colours (ADR 7), in world space (m). uPat: 0 none, 1 planks, 2 grain, 3 tiles, 4 weave, 5 ribs, 6 reed.
 // Lines are antialiased and fade out before they get thinner than a pixel, so the overview does not shimmer.
-const PATTERNS = {planks: 1, grain: 2, tiles: 3, weave: 4, ribs: 5};
+const PATTERNS = {planks: 1, grain: 2, tiles: 3, weave: 4, ribs: 5, reed: 6};
 const DETAIL = `uniform float uPat;
 float h1(vec2 p){return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);}
 float vn(vec2 p){vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f);
@@ -74,6 +75,10 @@ vec3 detail(vec3 P){
   if (uPat < 3.5) { // 30 cm tiles, light grout
     float lines = max(groove(q.x / .3, .02), groove(q.y / .3, .02));
     return vec3((.97 + .06 * h1(floor(q / .3))) * (1. - .25 * lines));
+  }
+  if (uPat > 5.5) { // woven vinyl: fine uneven streaks along x, fading to a plain tone before they get thinner than a pixel
+    float n = .65 * vn(vec2(q.x * 3., q.y * 110.)) + .35 * vn(vec2(q.x * 9. + 5., q.y * 260.));
+    return vec3(1. + .36 * (n - .5) * clamp(1.6 - fwidth(q.y * 110.), .25, 1.));
   }
   if (uPat > 4.5) return vec3(1. - .3 * step(abs(N.y), .5) * groove(q.x / .045, .25)); // vertical ribs every 4.5 cm
   float f = clamp(1.5 - fwidth(q.x * 250.), 0., 1.);
@@ -206,7 +211,7 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   // the lamps' maps are grey: three of them share one texture, one per channel, so phones keep them at full size (a third of the memory)
   const pack = async ids => {
     const ims = await Promise.all(ids.map(i => gltf.parser.getDependency('texture', i).then(t => t.image)));
-    const [out, one] = [0, 1].map(() => Object.assign(document.createElement('canvas'), {width: ims[0].width, height: ims[0].height}));
+    const [out, one] = [0, 1].map(() => Object.assign(document.createElement('canvas'), {width: Math.max(...ims.map(i => i.width)), height: Math.max(...ims.map(i => i.height))}));
     const g = out.getContext('2d'), o = one.getContext('2d');
     g.fillStyle = '#000'; g.fillRect(0, 0, out.width, out.height);
     g.globalCompositeOperation = 'lighter';
@@ -221,9 +226,11 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   // rows: the daylight (the sky through the windows), then one per lamp; k = uniform suffix; a lamp reads channel `ch` of packed texture `p`
   const rows = [{k: 'D', id: 'daylight', ...m.daylight}, ...Object.entries(m.lamps).map(([id, l], i) => ({k: i, id, p: i / 3 | 0, ch: 'rgb'[i % 3], ...l}))];
   const lightOf = id => rows.find(w => w.id === id);
-  const uni = {uAlbedo: {value: 1}, uFill: {value: 0}, uClay: {value: 0}, tD: {value: await tex(m.daylight.texture, true)}};
-  const lampRows = rows.slice(1), packs = [...new Set(lampRows.map(w => w.p))];
-  for (const p of packs) uni['tP' + p] = {value: await pack(lampRows.filter(w => w.p === p).map(w => w.texture))};
+  const uni = {uAlbedo: {value: 1}, uFill: {value: 0}, uClay: {value: 0}, uContact: {value: low ? CONTACT : 0}, tD: {value: await tex(m.daylight.texture, true)}};
+  // the ambient occlusion (absent from older bakes) is one more grey map: it takes the next free channel
+  const lampRows = rows.slice(1), n = lampRows.length, grey = [...lampRows, ...(m.ao ? [{p: n / 3 | 0, ch: 'rgb'[n % 3], ...m.ao}] : [])];
+  const packs = [...new Set(grey.map(w => w.p))];
+  for (const p of packs) uni['tP' + p] = {value: await pack(grey.filter(w => w.p === p).map(w => w.texture))};
   for (const w of rows) {
     uni['c' + w.k] = {value: new THREE.Vector3()};
     w.on = true; w.level = w.level ?? 1;
@@ -232,8 +239,9 @@ export async function createViewer({canvas, glbUrl, exterior, quality = {}, onPr
   }
   // MeshStandardMaterial keeps normal map, roughness and the probe; the baked sum replaces its lightmap lookup
   const mix = ['cD*texture2D(tD,uv).rgb', ...lampRows.map(w => `c${w.k}*p${w.p}.${w.ch}`)].join('+');
+  const aoOf = m.ao ? `min(1.,p${grey[n].p}.${grey[n].ch}*${m.ao.gain.toFixed(4)})` : '1.';
   const decl = 'uniform sampler2D tD;uniform vec3 cD;' + packs.map(p => `uniform sampler2D tP${p};`).join('') + lampRows.map(w => `uniform vec3 c${w.k};`).join('') +
-    `uniform float uAlbedo;uniform float uFill;uniform float uClay;vec3 mixLM(vec2 uv){${packs.map(p => `vec3 p${p}=texture2D(tP${p},uv).rgb;`).join('')}return ${mix}+vec3(uFill*(1.-uClay));}\n`;
+    `uniform float uAlbedo;uniform float uFill;uniform float uClay;uniform float uContact;vec3 mixLM(vec2 uv){${packs.map(p => `vec3 p${p}=texture2D(tP${p},uv).rgb;`).join('')}float ao=${aoOf};return (${mix})*mix(1.,ao,uContact)+vec3(uFill*(1.-uClay)*ao);}\n`;
   THREE.ShaderChunk.lights_fragment_maps = THREE.ShaderChunk.lights_fragment_maps
     .replace('texture2D( lightMap, vLightMapUv )', 'vec4( mixLM( vLightMapUv ), 1. )')
     .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', ''); // the probe is for reflections only
