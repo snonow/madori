@@ -163,3 +163,11 @@ const STRINGS = {
     home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', themes: { galaxy: 'Galaxie', sunset: 'Crépuscule', aurora: 'Aurore' }, wheel: 'Glisse une lampe sur les couleurs', wheelHint: 'Glisse une lampe ; pose-la sur une autre pour les réunir', wheelGroup: 'Ensemble :', wheelSplit: 'Séparer', sensor: 'Capteur', leak: 'Fuite détectée', dry: 'Au sec', seen: 'Mouvement détecté', battery: 'Pile', air_in: 'Air', ask: 'Demander à la maison', askHint: 'Allume les lumières du salon', send: 'Envoyer', askFail: 'Home Assistant n’a pas répondu.', homeLink: 'Retour à l’accueil', mode: 'Mode', air: 'Air et filtres', values: { auto: 'Auto', manual: 'Manuel', good: 'Bon', fair: 'Moyen', poor: 'Mauvais', very_poor: 'Très mauvais', severe: 'Sévère' }, fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
 };
 export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;
+
+/** ?piece=x,y,w,d,h[,z] (cm: the centre on the plan, then the size): a piece of furniture to try in the flat; null when it is not one. */
+export function pieceOf(text) {
+  const n = (text ?? '').split(',').map(Number);
+  if (n.length < 5 || n.length > 6 || !n.every(Number.isFinite)) return null;
+  const [x, y, w, d, h, z = 0] = n;
+  return [w, d, h].every((v) => v > 0 && v <= 1000) && z >= 0 && z <= 1000 ? { at: [x, y, z], size: [w, d, h] } : null;
+}

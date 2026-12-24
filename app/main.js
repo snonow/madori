@@ -7,7 +7,7 @@ import { createRegistry } from '../sources/core.js';
 import { createMock } from '../sources/mock.js';
 import { haSource } from '../sources/ha.js';
 import { debugPanel } from './debug.js';
-import { normalizeBindings, samePath, hassOrigin } from '../card/src/logic.js';
+import { normalizeBindings, samePath, hassOrigin, pieceOf } from '../card/src/logic.js';
 import { getAuth, createLongLivedTokenAuth } from 'home-assistant-js-websocket';
 
 const q = new URLSearchParams(location.search);
@@ -17,10 +17,23 @@ view.addEventListener('madori-ready', (e) => {
   const c = q.get('cam')?.split(',').map(Number);
   if (c) e.detail.flyTo({ position: c.slice(0, 3), target: c.slice(3) }, 0);
   else view.go(q.get('view'));
+  const piece = pieceOf(q.get('piece'));
+  if (piece) tryPiece(e.detail, piece, q.get('name'));
   if (q.has('debug')) { debugPanel(e.detail); window.madoriDebug = debugPanel; }
   window.madori = e.detail;
   window.madoriReady = true;
 });
+
+// ?piece=x,y,w,d,h[,z]&name=: the volume a piece of furniture would take (docs/card.md), named, with a button to take it away.
+function tryPiece(viewer, { at, size }, name) {
+  const piece = viewer.addPiece({ at, size }), [w, d, h] = size, cm = (v) => Math.round(v);
+  const tag = Object.assign(document.createElement('div'), { className: 'piece' }), off = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
+  off.setAttribute('aria-label', document.documentElement.lang === 'fr' || navigator.language.startsWith('fr') ? 'Enlever' : 'Remove');
+  tag.append(`${name ? `${name.slice(0, 60)} · ` : ''}${cm(Math.max(w, d))} × ${cm(Math.min(w, d))}${h > 3 ? ` × ${cm(h)}` : ''} cm`, off);
+  document.body.append(tag);
+  off.onclick = () => { piece.dispose(); tag.remove(); };
+  viewer.focus([at[0] - w / 2 - 110, at[1] - d / 2 - 110, w + 220, d + 220], { insets: { top: 90, bottom: 190 }, ms: 0 });
+}
 
 // leaving a connected home keeps a picture of it (this browser only) for the next opening. The canvas is only readable right after a draw.
 addEventListener('visibilitychange', () => {

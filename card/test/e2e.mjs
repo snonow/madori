@@ -226,5 +226,16 @@ try {
   await home.locator('#poster.last').waitFor({ timeout: 2000 });
   await home.locator('#poster').waitFor({ state: 'detached', timeout: 90000 });
   await home.close();
+
+  // a piece of furniture to try (?piece=): its volume stands in the flat under its name, and goes away
+  const trying = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  await trying.goto(`${url}?demo&noext&low=1&piece=250,200,70,80,75&name=Armchair`);
+  const tag = trying.locator('.piece');
+  await tag.getByText('Armchair · 80 × 70 × 75 cm').waitFor({ timeout: 90000 });
+  const where = await tag.boundingBox();
+  assert.ok(where.x >= 0 && where.x + where.width <= 390 && where.y >= 0, `its name is on the screen (${JSON.stringify(where)})`);
+  await tag.getByRole('button').click();
+  assert.equal(await tag.count(), 0);
+  await trying.close();
 } catch (e) { failed = e; } finally { await close(); }
 if (failed) { console.error(failed); process.exit(1); }

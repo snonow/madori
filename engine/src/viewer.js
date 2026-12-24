@@ -613,6 +613,16 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       areas.add(mesh); draw();
       return {set(active) {mat.opacity = active ? 0.8 : 0.35; draw();}};
     },
+    addPiece({at: [x, y, z = 0], size: [w, d, h], color = '#8555e7'}) { // the room a piece of furniture would take: a see-through volume with its edges, standing at `at` (cm, centre)
+      const box = new THREE.BoxGeometry(w / 100, h / 100, d / 100), lines = new THREE.EdgesGeometry(box);
+      const face = new THREE.MeshBasicMaterial({color, transparent: true, opacity: 0.4, depthWrite: false, fog: false});
+      const edge = new THREE.LineBasicMaterial({color: '#ffffff', fog: false});
+      const group = new THREE.Group().add(new THREE.Mesh(box, face), new THREE.LineSegments(lines, edge));
+      for (const n of group.children) n.userData.treatAsOpaque = true; // as the floor tint
+      group.position.copy(toThree([x, y, flat.min.y * 100 + z + h / 2 + 0.5]));
+      scene.add(group); draw();
+      return {dispose() {scene.remove(group); for (const o of [box, lines, face, edge]) o.dispose(); draw();}};
+    },
     addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from -y towards +x
       const h = height / 100, base = h * 0.36, loop = h - base;
       const lit = {envMap: env, envMapIntensity: m.env.gain * EXPO, fog: false}; // the flat's probe gives the metal its reflections
