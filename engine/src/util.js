@@ -30,6 +30,13 @@ export function frame(points, dir, {fov = 45, aspect = 1, el = 55, region = [-1,
   return {position: C, target: C.map((v, i) => v + f[i] * depth)};
 }
 
+export const ZOOM = [0.6, 2.5]; // how far out and in the owner may zoom: a little, the house stays whole and readable
+/** A framing seen `zoom` times closer to its target (clamped to ZOOM): same direction, same target. */
+export function zoomed({position, target}, zoom) {
+  const k = Math.min(ZOOM[1], Math.max(ZOOM[0], zoom));
+  return {target, position: position.map((p, i) => target[i] + (p - target[i]) / k)};
+}
+
 /**
  * The dollhouse section, also done per pixel in the viewer's shader: a point p (three metres: x, y up, z) is cut away when it is above
  * `y` and the flat is still behind it, i.e. p moved 0.6 m away from the camera (`dir`: unit horizontal view direction [x, z]) is inside

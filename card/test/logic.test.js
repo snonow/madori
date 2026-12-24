@@ -105,6 +105,15 @@ test('frame: the points fill the region, portrait and landscape, a sheet leaves 
   }
 });
 
+import { zoomed, ZOOM } from '../../engine/src/util.js';
+test('zoomed: closer or farther along the same line to the same target, a little only', () => {
+  const v = { position: [0, -400, 600], target: [0, 0, 0] };
+  assert.deepEqual(zoomed(v, 2), { position: [0, -200, 300], target: [0, 0, 0] });
+  assert.deepEqual(zoomed(v, 1), v);
+  assert.deepEqual(zoomed(v, 100).position, zoomed(v, ZOOM[1]).position, 'never closer than ZOOM allows');
+  assert.deepEqual(zoomed(v, 0.01).position, zoomed(v, ZOOM[0]).position, 'never farther');
+});
+
 import { roomOf, groupModel, sceneCalls, strings } from '../src/logic.js';
 test('roomOf: inside a room, else the nearest', () => {
   const rooms = [{ name: 'A', rect: [0, 0, 100, 100] }, { name: 'B', rect: [100, 0, 100, 100] }];
@@ -179,3 +188,13 @@ test('pieceOf reads a piece of furniture from the address, and refuses anything 
   assert.deepEqual(pieceOf('93.7,183,60,1.8,1.8,147').at, [93.7, 183, 147]);
   for (const bad of [null, '', '1,2,3', 'a,2,3,4,5', '1,2,0,4,5', '1,2,3,4,99999', '1,2,3,4,5,-1', '1,2,3,4,5,6,7']) assert.equal(pieceOf(bad), null, String(bad));
 });
+
+import { readFileSync } from 'node:fs';
+test('every field the view shows or hides on is reactive (the ask bubble stayed blank until something else redrew)', () => {
+  const src = readFileSync(new URL('../src/madori-view.js', import.meta.url), 'utf8');
+  const props = src.match(/static properties = \{([\s\S]*?)\n  \};/)[1];
+  const shown = [...new Set([...src.matchAll(/\$\{this\.(_\w+) \?/g)].map((m) => m[1]))];
+  assert.ok(shown.includes('_chat'));
+  for (const f of shown) assert.match(props, new RegExp(`\\b${f}: \\{ state: true \\}`), f);
+});
+
