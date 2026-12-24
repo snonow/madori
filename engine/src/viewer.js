@@ -8,7 +8,7 @@ import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {EffectComposer, RenderPass, EffectPass, VignetteEffect, SMAAEffect, ToneMappingEffect, ToneMappingMode, BrightnessContrastEffect, HueSaturationEffect} from 'postprocessing';
 import {N8AOPostPass} from 'n8ao';
 import {sunPosition} from '../../exterior/sun.js';
-import {smoothstep, frame, isCut, cutHeight, mood, governor, stepDown} from './util.js';
+import {smoothstep, frame, isCut, cutHeight, mood, governor, stepDown, zoomed, ZOOM} from './util.js';
 
 const GRADE = new THREE.Color(1, 0.99, 0.955); // a touch warm, applied to every light (ADR 7)
 const CONTACT = 0.5; // low quality has no screen-space occlusion: the baked one deepens the contact shadows instead, by this much
@@ -107,7 +107,7 @@ const cutShader = (u, cap) => s => {
  *   (visible: in frame and not behind a wall), flyTo({position, target}, ms), onRender(cb), dispose().  x, y are canvas pixels.
  *   rooms [{name, rect, parent?}] (parent: the room a zone belongs to), focus(room|null, {insets: {top, right, bottom, left} px kept clear, ms})
  *   -> Promise (frames the room with its zones, or the whole flat, in the rest of the screen), highlight(room|null, {hover}) (an edge around its
- *   floors; hover: the fainter one), stop + turn(1|-1) (the viewpoint stop, a quarter turn; focus again to fly there), clay (true: every surface
+ *   floors; hover: the fainter one), zoom (0.6..2.5, read by focus), stop + turn(1|-1) (the viewpoint stop, a quarter turn; focus again to fly there), clay (true: every surface
  *   grey, the light alone), addArea({at: [x, y] cm, range: cm, look?: [x, y],
  *   fov?: deg, rgb}) -> {set(active)} (a soft sector on the floor: a camera's field of view, a motion sensor's range), sunOn,
  *   placeAt(x, y) -> offset [x, y] cm|null (moves the exterior so the flat sits where the pixel hits it: picking one's flat on the block).
@@ -587,13 +587,17 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
   };
 
   const room = name => rooms.find(rm => rm.name === name);
+  // the owner's zoom (pinch, wheel, buttons): every framing comes this much closer to its target, so it holds across turns and rooms
+  let zoom = 1;
   return {
     lamps, views, rooms, sunOn,
     lights: rows,
     focus(name, {insets, ms = 800} = {}) {
       const r = Array.isArray(name) ? name : room(name) && boxOf(rectsOf(name)), v = fit(r ? [r[0] - 30, r[1] - 30, r[2] + 60, r[3] + 60] : flatRect, insets); // a room with a little of what is around it
-      return flyTo(v, ms);
+      return flyTo(zoomed(v, zoom), ms);
     },
+    get zoom() {return zoom;},
+    set zoom(z) {zoom = Math.min(ZOOM[1], Math.max(ZOOM[0], z));}, // focus again to see it
     highlight(name, {hover = false} = {}) {(hover ? tintHover : tintSel)(room(name) ? rectsOf(name) : []);}, // a room's floors, with its zones
     get stop() {return stop;},
     turn(d) { // to the next viewpoint stop (d = 1 or -1); the caller frames again (focus) to fly there

@@ -15,7 +15,9 @@ const ICON = {
   camera: html`<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="13" height="10" rx="2.5"/><path d="M16 11l5-3v8l-5-3z"/></svg>`,
   fan: html`<svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="8" rx="5" ry="6"/><path d="M12 14v3M8 21h8l-1-4H9z"/></svg>`,
   back: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>`,
-  turn: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12h17M8 7.5L3.5 12 8 16.5M16 7.5l4.5 4.5-4.5 4.5"/></svg>`,
+  turn: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 9A8 8 0 0 0 5 7.5M5 3.5v4h4M4.5 15A8 8 0 0 0 19 16.5M19 20.5v-4h-4"/></svg>`,
+  zoomIn: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
+  zoomOut: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>`,
   motion: html`<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.4"/><path d="M7.4 7.4a6.5 6.5 0 0 0 0 9.2M16.6 7.4a6.5 6.5 0 0 1 0 9.2"/></svg>`,
   leak: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5s6 6.4 6 10.6a6 6 0 0 1-12 0C6 9.9 12 3.5 12 3.5z"/></svg>`,
   temperature: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 13.6V6a2.5 2.5 0 0 0-5 0v7.6a4.5 4.5 0 1 0 5 0z"/></svg>`,
@@ -47,7 +49,7 @@ export class MadoriView extends LitElement {
     config: { attribute: false }, registry: { attribute: false }, createViewer: { attribute: false }, assetUrl: { attribute: false }, moreInfo: { attribute: false },
     _viewer: { state: true }, _error: { state: true }, _fx: { state: true }, _revealed: { state: true }, _ext: { state: true }, _progress: { state: true },
     _sel: { state: true }, _toast: { state: true }, _busy: { state: true }, _k: { state: true }, _min: { state: true }, _live: { state: true },
-    _online: { state: true }, _cam: { state: true }, _pin: { state: true },
+    _online: { state: true }, _cam: { state: true }, _pin: { state: true }, _chat: { state: true },
   };
 
   constructor() { super(); this._fx = {}; this._busy = new Set(); this._timers = {}; this._k = 3000; this._live = true; this._min = minutesNow(); this._online = true; }
@@ -190,6 +192,19 @@ export class MadoriView extends LitElement {
     if (!p.size) this._multi = !e.isPrimary; // the first finger may be on a dot, where the canvas never hears it
     p.set(e.pointerId, [e.clientX, e.clientY]);
     if (p.size > 1) this._multi = true;
+    if (p.size === 2 && this._viewer) this._pinch = { at: this._spread(), zoom: this._viewer.zoom ?? 1 };
+    this._hover(e);
+  }
+  _spread() { const [a, b] = [...this._ptrs.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; }
+  /** Zoom a little in or out (k > 1 is closer), from the buttons, a pinch or the wheel; the camera stays where the view put it (ADR 8). */
+  zoom(k, from = this._viewer?.zoom ?? 1) {
+    const v = this._viewer;
+    if (!v || v.zoom == null || v.flying) return;
+    v.zoom = from * k;
+    this._frame(0);
+  }
+  _move(e) {
+    if (this._pinch && this._ptrs?.has(e.pointerId)) { this._ptrs.set(e.pointerId, [e.clientX, e.clientY]); return this.zoom(this._spread() / this._pinch.at, this._pinch.zoom); }
     this._hover(e);
   }
   _hover(e) { // the room under the pointer, softly tinted (a mouse hovering, or a press); one look-up per frame
@@ -204,6 +219,7 @@ export class MadoriView extends LitElement {
   _tap(e) {
     const down = this._ptrs?.get(e.pointerId), dx = e.clientX - down?.[0], dy = e.clientY - down?.[1];
     this._ptrs?.delete(e.pointerId);
+    if (this._ptrs?.size < 2) this._pinch = null;
     cancelAnimationFrame(this._hf); this._hovered = undefined; this._viewer?.highlight?.(null, { hover: true });
     if (e.target !== e.currentTarget || !down || this._multi) return;
     if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) return this.turn(dx < 0 ? 1 : -1); // a horizontal swipe: the next stop (ADR 9)
@@ -269,7 +285,7 @@ export class MadoriView extends LitElement {
   _bubble() {
     const t = this._t;
     return html`<section class="glass bubble" role="dialog" aria-label=${t.ask} @keydown=${(e) => e.key === 'Escape' && (this._chat = null)}>
-      <div class="said" aria-live="polite">${this._chat.map((m) => html`<p data-me=${m.me ? '' : nothing}>${m.text}</p>`)}</div>
+      <div class="said" aria-live="polite">${this._chat.map((m) => html`<p data-me=${m.me ? '' : nothing} ?data-wait=${m.wait}>${m.text}</p>`)}</div>
       <form @submit=${(e) => this._say2(e)}><input name="q" autocomplete="off" enterkeyhint="send" aria-label=${t.ask} placeholder=${t.askHint}><button class="chip" type="submit">${t.send}</button></form>
     </section>`;
   }
@@ -278,9 +294,13 @@ export class MadoriView extends LitElement {
     const field = e.target.elements.q, text = field.value.trim();
     if (!text) return;
     field.value = '';
-    this._chat = [...this._chat, { me: true, text }];
+    // the answer can take a while (Home Assistant still connecting, a slow agent): it shows at once that it is asked, then that it waits
+    const wait = { wait: true, text: this._t.askWait };
+    this._chat = [...this._chat, { me: true, text }, wait];
+    const slow = setTimeout(() => { if (this._chat?.includes(wait)) this._chat = this._chat.map((m) => (m === wait ? { ...wait, text: this._t.askSlow } : m)); }, 8000);
     const reply = await this.ask(text).catch(() => null);
-    if (this._chat) this._chat = [...this._chat, { text: reply || this._t.askFail }];
+    clearTimeout(slow);
+    if (this._chat) this._chat = [...this._chat.filter((m) => !m.wait), { text: reply || this._t.askFail }];
   }
   _air(where) {
     const t = this._t, c = climate(this.config.bindings, this._fx, where);
@@ -337,7 +357,8 @@ export class MadoriView extends LitElement {
   render() {
     const t = this._t, { status, message } = viewStatus({ viewer: this._viewer, error: this._error, lamps: this._lamps });
     return html`
-      <canvas @pointerdown=${this._press} @pointermove=${this._hover} @pointerup=${this._tap} @pointercancel=${(e) => this._ptrs?.delete(e.pointerId)} @pointerleave=${() => { this._hovered = undefined; this._viewer?.highlight?.(null, { hover: true }); }}></canvas>
+      <canvas @pointerdown=${this._press} @pointermove=${this._move} @pointerup=${this._tap} @pointercancel=${(e) => { this._ptrs?.delete(e.pointerId); this._pinch = null; }}
+        @wheel=${(e) => { e.preventDefault(); this.zoom(Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300)); }} @pointerleave=${() => { this._hovered = undefined; this._viewer?.highlight?.(null, { hover: true }); }}></canvas>
       ${this.config?.poster && status !== 'error' ? html`<img class="poster" ?data-gone=${this._revealed} src=${this.config.poster} alt="" aria-hidden="true">` : nothing}
       ${status === 'loading' ? html`<div class="state" role="status"><div class="spin"></div>${t.loading}${this._progress > 0 && this._progress < 1 ? ` ${Math.round(this._progress * 100)} %` : ''}</div>` : nothing}
       ${status === 'error' ? html`<div class="state" role="alert"><b>${t.startError}</b><span>${message}</span><button class="pill" @click=${() => this._start()}>${t.retry}</button></div>` : nothing}
@@ -346,9 +367,11 @@ export class MadoriView extends LitElement {
       ${status === 'ready' && !this._online ? html`<div class="banner glass" role="status">${t.offline}</div>` : nothing}
       ${status === 'ready' ? html`<div class="tools">
         ${this.config.home ? html`<a class="tool glass" href=${samePath(this.config.home, '/')} aria-label=${t.homeLink} title=${t.homeLink}>${ICON.back}</a>` : nothing}
-        ${this._viewer.turn ? html`<button class="tool turn glass" aria-label=${t.turn} title=${t.turn} @click=${() => this.turn(1)}>${ICON.turn}</button>` : nothing}
+        ${this._viewer.turn ? html`<button class="tool turn glass" title=${t.turn} @click=${() => this.turn(1)}>${ICON.turn}<span>${t.turn}</span></button>` : nothing}
         ${this.ask ? html`<button class="tool glass" aria-label=${t.ask} title=${t.ask} aria-expanded=${!!this._chat} @click=${() => (this._chat = this._chat ? null : [])}>${ICON.ask}</button>` : nothing}
-      </div>` : nothing}
+      </div>${this._viewer.zoom != null ? html`<div class="zoom glass" role="group" aria-label=${t.zoom}>
+        <button class="tool" aria-label=${t.zoomIn} title=${t.zoomIn} @click=${() => this.zoom(1.25)}>${ICON.zoomIn}</button>
+        <button class="tool" aria-label=${t.zoomOut} title=${t.zoomOut} @click=${() => this.zoom(0.8)}>${ICON.zoomOut}</button></div>` : nothing}` : nothing}
       ${this._chat ? this._bubble() : nothing}
       ${status === 'ready' ? (this._sel ? this._sheet() : this._dock()) : nothing}
       ${this._ext && this.config.exterior?.attribution ? html`<small class="attr">${this.config.exterior.attribution}</small>` : nothing}
@@ -599,6 +622,10 @@ export class MadoriView extends LitElement {
     .climate { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: #c7c9d1; font-variant-numeric: tabular-nums; }
     .tools { position: absolute; left: 12px; top: calc(12px + env(safe-area-inset-top)); display: flex; gap: 8px; }
     .tool { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; padding: 0; color: #f5f5f7; }
+    .tool.turn { width: auto; padding: 0 14px 0 12px; gap: 6px; display: inline-flex; border-radius: 22px; font-size: 14px; font-weight: 500; }
+    .zoom { position: absolute; left: 12px; top: calc(64px + env(safe-area-inset-top)); display: grid; border-radius: 22px; overflow: hidden; }
+    .zoom .tool { border: 0; background: none; border-radius: 0; }
+    .said p[data-wait] { opacity: .7; font-style: italic; }
     .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
     .bubble { position: absolute; left: 12px; right: 12px; max-width: 380px; top: calc(64px + env(safe-area-inset-top)); padding: 12px; border-radius: 20px; display: grid; gap: 8px; z-index: 3; }
     .said { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; font-size: 14px; }
