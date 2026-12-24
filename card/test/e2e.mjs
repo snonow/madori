@@ -52,6 +52,43 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
 
+  // the wheel: a pin names its lamp here and on the plan; dropped on another they move as one; a lamp can be taken out again
+  await engine(() => document.querySelector('madori-view').go('Living room'));
+  const living = page.getByRole('dialog', { name: 'Living room', exact: true }), pins = living.locator('madori-wheel .pin'), disc = living.locator('madori-wheel .disc');
+  await living.waitFor();
+  await disc.scrollIntoViewIfNeeded();
+  const lampRgb = (id) => engine((i) => { const c = window.madori.lights.find((l) => l.id === i).rgb; return [c.r, c.g, c.b].map((v) => +v.toFixed(2)); }, id);
+  const drag = async (pin, x, y) => { // to a point of the disc, -1..1 from its centre; the finger is on the pin's body, above its tip
+    const p = await pin.boundingBox(), d = await disc.boundingBox(), tip = await pin.evaluate((el) => [parseFloat(el.style.left) / 50 - 1, parseFloat(el.style.top) / 50 - 1]);
+    const from = [p.x + p.width / 2, p.y + p.height * 0.45];
+    await page.mouse.move(...from); await page.mouse.down();
+    await page.mouse.move(from[0] + (x - tip[0]) * d.width / 2, from[1] + (y - tip[1]) * d.height / 2, { steps: 8 }); await page.mouse.up();
+    await page.waitForTimeout(250);
+  };
+  await living.getByRole('switch', { name: 'Living floor' }).click(); // off since its own sheet: only the lit lamps are on the wheel
+  await pins.nth(1).waitFor();
+  assert.equal(await pins.count(), 2, 'one pin per lamp');
+  await drag(living.getByRole('button', { name: 'Colour, Living floor', exact: true }), 0, 0.8);
+  await living.locator('madori-wheel strong', { hasText: 'Living floor' }).waitFor();
+  assert.equal(await page.locator('.lamp[data-pin] em').textContent(), 'Living floor', 'the plan names the lamp in hand');
+  const ceiling = await lampRgb('living_ceiling');
+  await drag(living.getByRole('button', { name: 'Colour, Living ceiling', exact: true }), 0, 0.72);
+  assert.equal(await pins.count(), 1, 'dropped on the other: one pin');
+  assert.deepEqual(await lampRgb('living_ceiling'), await lampRgb('living_floor'), 'and one colour');
+  assert.notDeepEqual(await lampRgb('living_ceiling'), ceiling);
+  await drag(pins.first(), -0.7, 0);
+  assert.deepEqual(await lampRgb('living_ceiling'), await lampRgb('living_floor'), 'they move as one');
+  await living.getByRole('button', { name: 'Take out Living ceiling' }).click();
+  assert.equal(await pins.count(), 2, 'taken out again');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('madori-view').shadowRoot.querySelector('.sheet'));
+
+  // a sensor: its place on the plan, what it says and its readings
+  await page.getByRole('button', { name: /^Bedroom motion, / }).click();
+  await page.getByRole('dialog', { name: 'Bedroom motion' }).getByText('42 lx').waitFor();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Sink leak, Dry' }).waitFor();
+
   // the dock: all off, then a scene turns the lamps back on
   await page.getByRole('button', { name: 'All off' }).click();
   await page.waitForFunction(() => window.madori.lights.filter((l) => l.lamp).every((l) => !l.on));

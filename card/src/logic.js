@@ -127,17 +127,7 @@ export const THEMES = [
   { id: 'aurora', brightness: 55, hs: [[158, 80], [192, 85], [262, 68], [128, 60]] },
 ];
 
-/** [r, g, b] 0..1 -> [hue 0..360, saturation 0..100], to place a lamp on the colour wheel. */
-export function rgbToHs([r, g, b] = [1, 1, 1]) {
-  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
-  if (!d) return [0, 0];
-  const h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return [Math.round(h * 60), Math.round((d / max) * 100)];
-}
-
-/** A point of the wheel, -1..1 from its centre (y down) <-> [hue, saturation]; hue 0 at the top, clockwise. */
-export const wheelHs = (x, y) => [Math.round((Math.atan2(x, -y) * 180 / Math.PI + 360) % 360), Math.round(Math.min(1, Math.hypot(x, y)) * 100)];
-export const wheelXY = ([h, s]) => [Math.sin(h * Math.PI / 180) * s / 100, -Math.cos(h * Math.PI / 180) * s / 100];
+export { rgbToHs, wheelHs, wheelXY } from './wheel.js';
 
 /**
  * The air of a place: mean temperature and humidity and the air quality word, from the readings bound with params.measure
@@ -163,13 +153,13 @@ const STRINGS = {
     offline: 'Home Assistant is unreachable. Showing the last known state.', noReply: (n) => `${n} light${n > 1 ? 's' : ''} did not respond.`, retry: 'Try again',
     camera: 'Camera', live: 'Live', still: 'Still image', streamError: 'The camera stream did not load.', motion: 'Motion', clear: 'Clear', startError: "Couldn't start the 3D view",
     empty: 'No lights are connected yet', emptyHint: 'Add a binding for each lamp in the card configuration.', place: 'Tap your flat on the block. Then copy this into the config:',
-    home: 'Home', turn: 'Turn the view', rooms: 'Rooms', whites: { relax: 'Relax', read: 'Read', focus: 'Concentrate', energize: 'Energise' }, fan: 'Fan', speed: 'Speed', oscillate: 'Oscillation', more: 'Details in Home Assistant', themes: { galaxy: 'Galaxy', sunset: 'Sunset', aurora: 'Aurora' }, wheel: 'Drag a lamp on the colours', air_in: 'Air', ask: 'Ask your home', askHint: 'Turn on the living room lights', send: 'Send', askFail: 'No answer from Home Assistant.', homeLink: 'Back to the dashboard', mode: 'Mode', air: 'Air and filters', values: { auto: 'Auto', manual: 'Manual', good: 'Good', fair: 'Fair', poor: 'Poor', very_poor: 'Very poor', severe: 'Severe' }, fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
+    home: 'Home', turn: 'Turn the view', rooms: 'Rooms', whites: { relax: 'Relax', read: 'Read', focus: 'Concentrate', energize: 'Energise' }, fan: 'Fan', speed: 'Speed', oscillate: 'Oscillation', more: 'Details in Home Assistant', themes: { galaxy: 'Galaxy', sunset: 'Sunset', aurora: 'Aurora' }, wheel: 'Drag a lamp on the colours', wheelHint: 'Drag a lamp; drop it on another to link them', wheelGroup: 'Together:', wheelSplit: 'Take out', sensor: 'Sensor', leak: 'Leak detected', dry: 'Dry', seen: 'Motion seen', battery: 'Battery', air_in: 'Air', ask: 'Ask your home', askHint: 'Turn on the living room lights', send: 'Send', askFail: 'No answer from Home Assistant.', homeLink: 'Back to the dashboard', mode: 'Mode', air: 'Air and filters', values: { auto: 'Auto', manual: 'Manual', good: 'Good', fair: 'Fair', poor: 'Poor', very_poor: 'Very poor', severe: 'Severe' }, fixtures: (n) => `${n} fixture${n > 1 ? 's' : ''}, not connected` },
   fr: { lights: (n, lit) => `${n} lumière${n > 1 ? 's' : ''}${n > 1 ? ` · ${lit} allumée${lit > 1 ? 's' : ''}` : ''}`, on: 'Allumé', off: 'Éteint', brightness: 'Luminosité',
     white: 'Blanc chaud ↔ froid', colour: 'Couleur', hues: ['Rouge', 'Ambre', 'Jaune', 'Vert', 'Bleu', 'Violet', 'Rose'], allOff: 'Tout éteindre', time: 'Heure du jour', now: 'Revenir à maintenant', close: 'Fermer',
     loading: 'Chargement du logement…', unavailable: 'Indisponible pour le moment', offline: 'Home Assistant est injoignable. Dernier état connu affiché.',
     noReply: (n) => `${n} lumière${n > 1 ? 's n’ont' : ' n’a'} pas répondu.`, retry: 'Réessayer', camera: 'Caméra', live: 'Direct', still: 'Image fixe',
     streamError: 'Le flux de la caméra ne s’est pas chargé.', motion: 'Mouvement', clear: 'Calme', startError: 'La vue 3D n’a pas pu démarrer',
     empty: 'Aucune lumière connectée', emptyHint: 'Ajoutez une liaison par lampe dans la configuration de la carte.', place: 'Touchez votre logement sur l’immeuble, puis copiez ceci dans la configuration :',
-    home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', themes: { galaxy: 'Galaxie', sunset: 'Crépuscule', aurora: 'Aurore' }, wheel: 'Glisse une lampe sur les couleurs', air_in: 'Air', ask: 'Demander à la maison', askHint: 'Allume les lumières du salon', send: 'Envoyer', askFail: 'Home Assistant n’a pas répondu.', homeLink: 'Retour à l’accueil', mode: 'Mode', air: 'Air et filtres', values: { auto: 'Auto', manual: 'Manuel', good: 'Bon', fair: 'Moyen', poor: 'Mauvais', very_poor: 'Très mauvais', severe: 'Sévère' }, fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
+    home: 'Maison', turn: 'Tourner la vue', rooms: 'Pièces', whites: { relax: 'Détente', read: 'Lecture', focus: 'Concentration', energize: 'Énergie' }, fan: 'Ventilateur', speed: 'Vitesse', oscillate: 'Oscillation', more: 'Détails dans Home Assistant', themes: { galaxy: 'Galaxie', sunset: 'Crépuscule', aurora: 'Aurore' }, wheel: 'Glisse une lampe sur les couleurs', wheelHint: 'Glisse une lampe ; pose-la sur une autre pour les réunir', wheelGroup: 'Ensemble :', wheelSplit: 'Séparer', sensor: 'Capteur', leak: 'Fuite détectée', dry: 'Au sec', seen: 'Mouvement détecté', battery: 'Pile', air_in: 'Air', ask: 'Demander à la maison', askHint: 'Allume les lumières du salon', send: 'Envoyer', askFail: 'Home Assistant n’a pas répondu.', homeLink: 'Retour à l’accueil', mode: 'Mode', air: 'Air et filtres', values: { auto: 'Auto', manual: 'Manuel', good: 'Bon', fair: 'Moyen', poor: 'Mauvais', very_poor: 'Très mauvais', severe: 'Sévère' }, fixtures: (n) => `${n} luminaire${n > 1 ? 's' : ''} non connecté${n > 1 ? 's' : ''}` },
 };
 export const strings = (lang) => STRINGS[lang?.slice(0, 2)] ?? STRINGS.en;

@@ -129,6 +129,7 @@ test('strings: yaml language, else English', () => {
   assert.equal(strings('fr').lights(3, 1), '3 lumières · 1 allumée');
 });
 
+import { wheelPins, spread, snapTo, initials } from '../src/wheel.js';
 import { topRoom, within, crumbs, zonesOf, tapRoom } from '../src/logic.js';
 test('the hierarchy: zones belong to a room, a tap picks the room first, then its zones', () => {
   const rooms = [{ name: 'Hall' }, { name: 'Closet', parent: 'Hall' }, { name: 'Living' }, { name: 'Bed', parent: 'Living' }];
@@ -149,6 +150,20 @@ test('the wheel and a lamp colour agree', () => {
   assert.deepEqual(wheelHs(1, 0), [90, 100]);
   const [x, y] = wheelXY([200, 60]);
   assert.deepEqual(wheelHs(x, y), [200, 60]);
+});
+
+test('the wheel: one pin per colour, lamps joined by hand stay together, a lamp taken out keeps its own pin', () => {
+  const red = { id: 'a', rgb: [1, 0, 0] }, red2 = { id: 'b', rgb: [1, 0.02, 0.02] }, blue = { id: 'c', rgb: [0, 0, 1] };
+  const ids = (...a) => wheelPins(...a).map((p) => p.ids.join(''));
+  assert.deepEqual(ids([red, red2, blue]), ['ab', 'c'], 'the same colour is one pin');
+  assert.deepEqual(ids([red, red2, blue], [['a', 'c']]), ['abc'], 'joined by hand, whatever Home Assistant still says');
+  assert.deepEqual(ids([red, red2, blue], [], new Set(['b'])), ['a', 'b', 'c'], 'taken out');
+  assert.deepEqual(ids([red2, red, blue], [], new Set(['b'])), ['b', 'a', 'c'], 'in any order');
+  const at = spread(wheelPins([red, red2], [], new Set(['b'])));
+  assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]) > 0.25 && at.every(([x, y]) => Math.hypot(x, y) <= 1.001), 'both can be picked, on the disc');
+  assert.equal(snapTo([0, 0], [null, [0.5, 0], [0.1, 0.1]]), 2);
+  assert.equal(snapTo([0, 0], [[0.5, 0]]), -1);
+  assert.deepEqual(['Living floor', 'Spot', 'Bedside'].map(initials), ['LF', 'SP', 'BE']);
 });
 
 test('climate averages what a room measures', () => {

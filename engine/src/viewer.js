@@ -103,7 +103,7 @@ const cutShader = (u, cap) => s => {
 /**
  * createViewer({canvas, glbUrl, exterior, quality: {low, post, pixelRatio, adaptive}, onProgress(0..1)}) -> Promise<viewer>
  * viewer: lamps [{id, entity, position}], lights [{id, lamp, on, intensity, rgb}], views {name: {position, target}} (Overview, one per room, then the glb's),
- *   setLight(id, {on, intensity, rgb}), setPost(on), pick(x, y) -> lampId|null, roomAt(x, y) -> view name, project(pos) -> {x, y, visible}
+ *   setLight(id, {on, intensity, rgb}), setPost(on), pick(x, y) -> lampId|null, roomAt(x, y) -> view name, project(pos) -> {x, y, inside (the screen), visible (and not behind anything)}
  *   (visible: in frame and not behind a wall), flyTo({position, target}, ms), onRender(cb), dispose().  x, y are canvas pixels.
  *   rooms [{name, rect, parent?}] (parent: the room a zone belongs to), focus(room|null, {insets: {top, right, bottom, left} px kept clear, ms})
  *   -> Promise (frames the room with its zones, or the whole flat, in the rest of the screen), highlight(room|null, {hover}) (an edge around its
@@ -700,7 +700,8 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
     project(pos) {
       const t = toThree(pos), p = t.clone().project(cam), w = canvas.clientWidth, h = canvas.clientHeight;
       const x = (p.x + 1) / 2 * w, y = (1 - p.y) / 2 * h;
-      return {x, y, visible: p.z > -1 && p.z < 1 && x >= 0 && x <= w && y >= 0 && y <= h && !occluded(pos, t)};
+      const inside = p.z > -1 && p.z < 1 && x >= 0 && x <= w && y >= 0 && y <= h;
+      return {x, y, inside, visible: inside && !occluded(pos, t)};
     },
     flyTo,
     intro,

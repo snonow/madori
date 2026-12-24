@@ -101,7 +101,7 @@ Decisions are recorded in [docs/adr](docs/adr/).
 ## Limits and roadmap
 
 - One floor per YAML file, axis-aligned walls, point lamps only.
-- Lights only: sensors, presence and labels exist in `sources/` but the card does not draw them yet.
+- `climate`, `cover`, `media_player` and `vacuum` are not drawn yet.
 - The bake needs an NVIDIA CUDA GPU for a practical bake time; no Metal, HIP or OptiX path.
 - Importing from Sweet Home 3D is planned, not implemented ([docs/sweet-home-3d.md](docs/sweet-home-3d.md)).
 - No release yet: the first `v0.1.0` tag makes the card installable from HACS.
