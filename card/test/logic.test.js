@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { actionFor, boundLamps, viewStatus, sheetModel, hotspotStyle, mergeEffects, flightMs, rgbToHs, wheelHs, wheelXY, climate } from '../src/logic.js';
+import { actionFor, boundLamps, viewStatus, sheetModel, hotspotStyle, mergeEffects, flightMs, rgbToHs, wheelHs, wheelXY, climate, pieceOf } from '../src/logic.js';
 
 test('actionFor maps gestures to service calls and clamps', () => {
   assert.deepEqual(actionFor('off'), ['turn_off', {}]);
@@ -172,4 +172,10 @@ test('climate averages what a room measures', () => {
   assert.deepEqual(climate(b, fx).temperature, { value: '21.5', unit: '°C' });
   assert.equal(climate(b, fx, (at) => at?.[0] === 9).temperature.value, '23.0');
   assert.equal(climate(b, fx).humidity, null);
+});
+
+test('pieceOf reads a piece of furniture from the address, and refuses anything else', () => {
+  assert.deepEqual(pieceOf('236,555,65,74,75'), { at: [236, 555, 0], size: [65, 74, 75] });
+  assert.deepEqual(pieceOf('93.7,183,60,1.8,1.8,147').at, [93.7, 183, 147]);
+  for (const bad of [null, '', '1,2,3', 'a,2,3,4,5', '1,2,0,4,5', '1,2,3,4,99999', '1,2,3,4,5,-1', '1,2,3,4,5,6,7']) assert.equal(pieceOf(bad), null, String(bad));
 });
