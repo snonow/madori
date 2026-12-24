@@ -146,7 +146,7 @@ export class MadoriWheel extends (globalThis.HTMLElement ?? Object) {
     if (key === this._said) return;
     this._said = key;
     const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
-    if (!ids.length) return this._who.replaceChildren(...(this._lamps.length > 1 ? [el('span', t.hint ?? '')] : []));
+    if (!ids.length) return this._who.replaceChildren(...(this._lamps.length ? [el('span', this._lamps.length > 1 ? t.hint ?? '' : this._name(this._lamps[0].id))] : []));
     if (ids.length === 1) return this._who.replaceChildren(el('strong', this._name(ids[0])));
     this._who.replaceChildren(el('span', t.group ?? ''), ...ids.map((id) => {
       const b = el('button', `${this._name(id)} ×`);
