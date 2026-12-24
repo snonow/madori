@@ -56,7 +56,7 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
   const on = (kelvin, pct) => ({ state: 'on', attributes: { brightness: Math.round(pct * 2.55), color_mode: 'color_temp', color_temp_kelvin: kelvin } });
   const poster = document.getElementById('poster')?.src; // painted by the html before any script runs
   const lamps = { 'light.example_living_ceiling': on(2700, 85), 'light.example_living_floor': on(2400, 100), 'light.example_kitchen_spot': on(4000, 55), 'light.example_bedside': on(2400, 90), 'light.example_bath_ceiling': { state: 'off', attributes: {} } };
-  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } }, 'fan.example_bedroom': { state: 'on', attributes: { percentage: 40, oscillating: false, preset_mode: 'manual', preset_modes: ['auto', 'manual'] } },
+  const mock = createMock({ ...lamps, 'camera.example_living': { state: 'idle', attributes: { entity_picture: poster } }, 'binary_sensor.example_bedroom_motion': { state: 'on', attributes: { device_class: 'motion' } }, 'sensor.example_bedroom_light': { state: '42', attributes: { unit_of_measurement: 'lx' } }, 'binary_sensor.example_sink_leak': { state: 'off', attributes: { device_class: 'moisture' } }, 'fan.example_bedroom': { state: 'on', attributes: { percentage: 40, oscillating: false, preset_mode: 'manual', preset_modes: ['auto', 'manual'] } },
       'switch.example_fan_night': { state: 'off', attributes: {} }, 'sensor.example_fan_pm25': { state: '4', attributes: { unit_of_measurement: 'µg/m³' } } });
   let moving = true; // a fixed ?time= is a fixed picture (the visual test): the sensor stays on
   if (!q.has('time')) setInterval(() => mock.set('binary_sensor.example_bedroom_motion', (moving = !moving) ? 'on' : 'off'), 6000);
@@ -75,6 +75,8 @@ if (q.has('demo') || !(stored || fromUrl || callback || q.has('connect') || own)
       'switch.example_fan_night': { effect: 'tint', params: { name: 'Night mode', of: 'fan.example_bedroom' } },
       'sensor.example_fan_pm25': { effect: 'label', params: { name: 'PM2.5', of: 'fan.example_bedroom' } },
       'camera.example_living': { effect: 'camera', params: { name: 'Living room', at: [20, 285, 220], look: [300, 40], fov: 80, range: 420 } },
+      'sensor.example_bedroom_light': { effect: 'label', params: { name: 'Light level', of: 'binary_sensor.example_bedroom_motion' } },
+      'binary_sensor.example_sink_leak': { effect: 'presence', params: { name: 'Sink leak', icon: 'leak', at: [620, 40, 15] } },
       'binary_sensor.example_bedroom_motion': { effect: 'presence', params: { name: 'Bedroom motion', at: [20, 535, 220], look: [400, 330], fov: 100, range: 420 } },
     },
     scenes: [

@@ -26,7 +26,7 @@ bindings:
   camera.living_room:  # a camera: its icon at `at`, its field of view on the floor; a tap opens its stream
     effect: camera
     params: {name: Living room, at: [380, 280, 230], look: [60, 40], fov: 80, range: 420}
-  binary_sensor.desk_motion:  # a motion sensor: its range on the floor, a pulsing dot while it sees motion
+  binary_sensor.desk_motion:  # a motion sensor: an icon at `at`, its range on the floor; `note` is shown in its sheet
     effect: presence
     params: {name: Desk, at: [20, 530, 120], range: 300}
 scenes:
@@ -59,12 +59,21 @@ built from the entity id (`light.living_room_ceiling` gives "Living room ceiling
 |---|---|---|
 | `light` | Its baked light, brightness and colour (colour temperature, `rgb_color`, `hs_color`) following the entity; a dot at the lamp | That lamp's sheet |
 | `camera` | An icon at `at`, its field of view as a soft cool sector on the floor | A sheet with its stream (Home Assistant's camera proxy, MJPEG) |
-| `presence` (motion) | Its range as a soft warm sector on the floor, brighter while it sees motion; a dot that pulses then | - |
+| `presence` | A small icon at `at` (`params.icon`: `motion`, the default, or `leak`), shown even behind a wall or under a sink; it pulses while the sensor is on. `motion` also draws its range on the floor | What it says, and the readings bound to it with `params.of` |
+| `label` with `params.at` | A reading with a place of its own: a small icon (`params.icon`: `temperature`, `remote`, `reading`; default its `measure`) | The reading, and those bound to it with `params.of` |
 
 | `fan` (needs `params.at`) | A fan icon, blue while it runs | On/off, speed, oscillation, modes; a 3D model (`height`, `face`) that oscillates while its sheet is open. Bindings with `params.of: <the fan>` join its sheet: `tint` (a switch), `choice` (a select, or a number with `params.options`), `label` (a reading) |
 
 Not drawn yet: `climate`, `cover`, `media_player`, `vacuum`, `switch` and plain sensors (`label`). An entity that is
 `unavailable` or `unknown` shows as a dashed dot and its sheet says so.
+
+## The colour wheel
+
+The sheet of a room shows its lit lamps as pins on a disc of colours. A pin carries the lamp's initials; touch it and the lamp is named above the
+wheel and on the plan, and the brightness slider drives that lamp alone. Drop a pin on another and they become one, showing how many lamps it
+holds, and move together; touch it to see them and take one out. Lamps that already have the same colour start as one pin.
+
+The wheel is `card/src/wheel.js`, one file with no import: another page can use `<madori-wheel>` as it is.
 
 ## Using it
 
