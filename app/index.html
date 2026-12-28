@@ -30,7 +30,8 @@
   var m = document.getElementById('msg');
   function fail(e) { m.style.display = 'flex'; m.textContent += (m.textContent ? '\n\n' : '') + (e && e.stack ? e.message + '\n' + e.stack : String(e && e.message || e)); }
   addEventListener('error', function (e) { fail(e.error || e.message); });
-  addEventListener('unhandledrejection', function (e) { fail(e.reason); });
+  // a page change animation the browser skipped is no failure: the page that led here asked for it, this one never does
+  addEventListener('unhandledrejection', function (e) { if (e.reason instanceof DOMException && /transition/i.test(e.reason.message)) return e.preventDefault(); fail(e.reason); });
   if (!document.createElement('canvas').getContext('webgl2')) fail('WebGL2 is not available in this browser, so the 3D view cannot start.');
 })();
 </script>
