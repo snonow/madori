@@ -21,6 +21,9 @@ view.addEventListener('madori-ready', (e) => {
   if (piece) tryPiece(e.detail, piece, q.get('name'));
   if (q.has('debug')) { debugPanel(e.detail); window.madoriDebug = debugPanel; }
   window.madori = e.detail;
+  view.tabIndex = -1; view.focus({ preventScroll: true }); // the keyboard works at once (arrows, +, -, Escape)
+  // a device that had to lower the picture to stay smooth starts there next time, for a week (this browser only)
+  if (!q.has('demo')) e.detail.onQuality?.(({ post, dpr }) => { try { localStorage.setItem('madori.quality', JSON.stringify({ post, pixelRatio: dpr, day: Date.now() })); } catch {} });
   window.madoriReady = true;
 });
 
@@ -47,6 +50,7 @@ addEventListener('visibilitychange', () => {
 function mount(config, source, assetUrl) {
   config.bindings = normalizeBindings(config.bindings);
   Object.assign(config, { place: q.has('place'), intro: q.has('intro') || config.intro });
+  if (!q.has('demo')) try { const { day, ...kept } = JSON.parse(localStorage.getItem('madori.quality')) ?? {}; if (Date.now() - day < 7 * 86400e3) config.quality = { ...kept, ...config.quality }; } catch {}
   view.config = config;
   if (source.ask) view.ask = (text) => source.ask(text, config.lang);
   if (assetUrl) view.assetUrl = assetUrl;

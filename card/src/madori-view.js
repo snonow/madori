@@ -60,10 +60,14 @@ export class MadoriView extends LitElement {
     this._ro = new ResizeObserver(() => { cancelAnimationFrame(this._rf); this._rf = requestAnimationFrame(() => this._frame(0)); });
     this._ro.observe(this);
     this._clock = setInterval(() => { if (this._live) this._min = minutesNow(); }, 60000);
-    this._keys ??= (e) => { if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.composedPath()[0]?.tagName !== 'INPUT') this.turn(e.key === 'ArrowRight' ? 1 : -1); };
+    this._keys ??= (e) => { // a keyboard: the arrows turn, + and - zoom, Escape goes back up (a dialog answers its own Escape)
+      const on = e.composedPath()[0], act = { ArrowLeft: () => this.turn(-1), ArrowRight: () => this.turn(1), '+': () => this.zoom(1.25), '=': () => this.zoom(1.25), '-': () => this.zoom(0.8), Escape: () => this._sel && !on.closest?.('[role=dialog]') && this._back() }[e.key];
+      if (act && on?.tagName !== 'INPUT' && !e.ctrlKey && !e.metaKey && !e.altKey) act();
+    };
     this.addEventListener('keydown', this._keys);
     // a second finger anywhere (on a dot or a label too) makes it a pinch, never a swipe
     this.shadowRoot.addEventListener('pointerdown', (this._second ??= (e) => { if (!e.isPrimary) this._multi = true; }), true);
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) this.shadowRoot.addEventListener(type, (this._onDot ??= (e) => this._finger(e)), true);
   }
   disconnectedCallback() { super.disconnectedCallback(); this._stop(); this._ro?.disconnect(); clearInterval(this._clock); this.removeEventListener('keydown', this._keys); }
 
@@ -160,8 +164,8 @@ export class MadoriView extends LitElement {
   _insets() {
     const p = this.renderRoot.querySelector('.sheet, .dock'), w = this.clientWidth, i = { top: 16, right: 16, bottom: 16, left: 16 };
     if (!p || !w) return i; // layout boxes, not the on-screen ones: the sheet may still be sliding in
-    const h = this.clientHeight; // a panel low on the screen keeps the bottom clear, one docked to the side (a phone on its side) the right
-    if (p.offsetTop > h * 0.3) i.bottom = h - p.offsetTop + 12; else i.right = w - p.offsetLeft + 12;
+    // a panel across the bottom keeps the bottom clear, one docked to the side (a computer, a tablet or a phone on its side) the right
+    if (p.offsetLeft > w * 0.4) i.right = w - p.offsetLeft + 12; else i.bottom = this.clientHeight - p.offsetTop + 12;
     return i;
   }
   _frame(ms) {
@@ -194,6 +198,17 @@ export class MadoriView extends LitElement {
     if (p.size > 1) this._multi = true;
     if (p.size === 2 && this._viewer) this._pinch = { at: this._spread(), zoom: this._viewer.zoom ?? 1 };
     this._hover(e);
+  }
+  /** A finger that lands on a dot or a label counts for a pinch too (the canvas never hears it); its tap stays the dot's own. */
+  _finger(e) {
+    if (e.pointerType !== 'touch' || !e.target.closest?.('.hs')) return;
+    const p = (this._ptrs ??= new Map());
+    if (e.type === 'pointerdown') {
+      p.set(e.pointerId, [e.clientX, e.clientY]);
+      if (p.size === 2 && this._viewer) this._pinch = { at: this._spread(), zoom: this._viewer.zoom ?? 1 };
+    } else if (e.type === 'pointermove') {
+      if (this._pinch && p.has(e.pointerId)) { p.set(e.pointerId, [e.clientX, e.clientY]); this.zoom(this._spread() / this._pinch.at, this._pinch.zoom); }
+    } else { p.delete(e.pointerId); if (p.size < 2) this._pinch = null; }
   }
   _spread() { const [a, b] = [...this._ptrs.values()]; return Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; }
   /** Zoom a little in or out (k > 1 is closer), from the buttons, a pinch or the wheel; the camera stays where the view put it (ADR 8). */
@@ -390,7 +405,7 @@ export class MadoriView extends LitElement {
     return html`${this._labels.map((n) => html`<button class="hs lbl" data-key="r:${n}" @click=${() => this._select({ room: n })}><span>${n}</span></button>`)}${this._lamps.map((l) => {
       const fx = this._fx[l.entity], state = fx?.available === false || !fx ? 'unavailable' : fx.on ? 'on' : 'off';
       return html`<button class="hs lamp" data-key="l:${l.id}" data-state=${state} ?data-sel=${sel.has(l.id)} ?data-pin=${this._pin?.includes(l.entity)} style="--c:${rgbCss(fx?.rgb)}"
-        aria-label="${name(l.entity, b[l.entity])}, ${state === 'on' ? this._t.on : state === 'off' ? this._t.off : this._t.unavailable}" aria-haspopup="dialog"
+        aria-label="${name(l.entity, b[l.entity])}, ${state === 'on' ? this._t.on : state === 'off' ? this._t.off : this._t.unavailable}" aria-haspopup="dialog" title=${name(l.entity, b[l.entity])}
         @click=${() => this._select({ lamp: l.id })}><i></i>${this._pin?.includes(l.entity) ? html`<em aria-hidden="true">${name(l.entity, b[l.entity])}</em>` : nothing}</button>`;
     })}${this._devices.map((d) => {
       const fx = this._fx[d.entity], n = name(d.entity, b[d.entity]);
@@ -503,7 +518,8 @@ export class MadoriView extends LitElement {
   }
 
   // swipe the sheet down to close it: it follows the finger, a short flick or half a sheet dismisses
-  _grab(e) { if (e.target.closest('button')) return; this._g = { y: e.clientY, t: performance.now(), dy: 0 }; e.currentTarget.setPointerCapture(e.pointerId); }
+  _grab(e) { if (e.target.closest('button') || !this.renderRoot.querySelector('.grabber').offsetParent) return; // a side panel has no grabber
+    this._g = { y: e.clientY, t: performance.now(), dy: 0 }; e.currentTarget.setPointerCapture(e.pointerId); }
   _drag(e) {
     if (!this._g) return;
     this._g.dy = Math.max(0, e.clientY - this._g.y);
@@ -517,7 +533,7 @@ export class MadoriView extends LitElement {
   }
 
   static styles = css`
-    :host { display: block; position: relative; overflow: hidden; min-height: 320px; height: 100%; background: #0b0d12; color: #f5f5f7;
+    :host { display: block; position: relative; overflow: hidden; outline: none; container-type: size; /* laid out by its own size: a page or a card in a dashboard */ min-height: 320px; height: 100%; background: #0b0d12; color: #f5f5f7;
       font: 15px/1.4 system-ui, -apple-system, sans-serif; letter-spacing: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
     canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; } /* no pan or pinch over the 3D */
     .glass { background: rgba(26,28,36,.62); backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%);
@@ -533,7 +549,7 @@ export class MadoriView extends LitElement {
     .pill:disabled { opacity: .55; cursor: progress; }
 
     /* hotspots: a 44 px target around a small dot */
-    .hs { position: absolute; left: 0; top: 0; width: 44px; height: 44px; border: 0; padding: 0; background: none; will-change: transform; display: grid; place-items: center; }
+    .hs { position: absolute; left: 0; top: 0; width: 44px; height: 44px; border: 0; padding: 0; background: none; will-change: transform; display: grid; place-items: center; touch-action: none; } /* as the canvas: a pinch is ours, not the browser's */
     .hs[hidden] { display: none; }
     .lamp i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255,255,255,.75); background: rgba(20,22,28,.55); transition: transform 150ms, background 200ms, box-shadow 200ms; }
     .lamp[data-state=on] i { background: var(--c); border-color: #fff; box-shadow: 0 0 14px var(--c); }
@@ -555,7 +571,7 @@ export class MadoriView extends LitElement {
     .lamp em { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); padding: 4px 10px; border-radius: 999px; background: #fff; color: #15161c; font: 600 12px/1.3 system-ui, -apple-system, sans-serif; white-space: nowrap; pointer-events: none; }
 
     /* the dock: the time of day, all off and the scenes */
-    .dock { position: absolute; left: 50%; bottom: calc(12px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(calc(100% - 24px), 460px);
+    .dock { position: absolute; left: 0; right: 0; margin-inline: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: min(calc(100% - 24px), 460px);
       box-sizing: border-box; padding: 8px; border-radius: 26px; display: grid; gap: 4px; }
     .time { display: flex; align-items: center; gap: 8px; padding: 0 4px 0 8px; }
     .ic { display: grid; color: #ffd27a; }
@@ -587,7 +603,7 @@ export class MadoriView extends LitElement {
     .fan[data-on] svg { background: #8555e7; }
 
     /* the sheet: one room, one lamp or one camera */
-    .sheet { position: absolute; left: 50%; bottom: 0; width: min(100%, 460px); transform: translateX(-50%); box-sizing: border-box; max-height: 75%; overflow-y: auto;
+    .sheet { position: absolute; left: 0; right: 0; margin-inline: auto; bottom: 0; width: min(100%, 460px); box-sizing: border-box; max-height: 75%; overflow-y: auto;
       padding: 6px 20px calc(20px + env(safe-area-inset-bottom)); border-radius: 28px 28px 0 0; display: grid; gap: 14px; outline: none; overscroll-behavior: contain;
       animation: rise 380ms cubic-bezier(.2,.9,.3,1); transition: translate 300ms cubic-bezier(.2,.9,.3,1); }
     .sheet header { display: flex; align-items: center; gap: 10px; padding-top: 16px; position: relative; touch-action: none; cursor: grab; }
@@ -659,12 +675,26 @@ export class MadoriView extends LitElement {
 
     .sheet[data-short] { max-height: 56%; align-content: start; } /* the device stays in sight above its own sheet; the rest scrolls */
 
-    /* a phone on its side: the sheet docks to the right, the flat keeps the rest */
-    @media (orientation: landscape) and (max-height: 540px) {
-      .sheet { left: auto; right: 12px; top: 12px; bottom: 12px; transform: none; width: min(46%, 380px); max-height: none; border-radius: 24px; align-content: start;
-        padding-bottom: 16px; animation-name: slide; }
+    /* a tablet held upright: the rooms and the scenes use the width */
+    @container (min-width: 600px) { .dock { width: min(calc(100% - 48px), 680px); } .sheet { width: min(100%, 560px); } .card { flex-basis: 180px; } }
+    /* a phone on its side, a tablet on its side, a computer: the panel docks to the right, the flat keeps the rest */
+    @container (orientation: landscape) and (max-height: 540px), (min-width: 900px) {
+      .dock, .sheet { left: auto; right: calc(12px + env(safe-area-inset-right)); margin: 0; width: min(46%, 380px); max-height: calc(100% - 24px); }
+      .sheet, .sheet[data-short] { max-height: calc(100% - 24px); top: 12px; bottom: auto; border-radius: 26px; align-content: start; padding-bottom: 20px; animation-name: slide; }
+      .dock { overflow-y: auto; scrollbar-width: none; }
+      .sheet header { touch-action: auto; cursor: default; }
       .grabber { display: none; }
-      .dock { left: auto; right: 12px; transform: none; width: min(46%, 380px); }
+      .tools, .zoom, .bubble { left: calc(12px + env(safe-area-inset-left)); }
+      .attr { right: auto; left: calc(12px + env(safe-area-inset-left)); top: auto; bottom: 6px; text-align: left; max-width: 45%; }
+      .toast, .banner { left: 27%; max-width: 50%; }
+    }
+    @container (orientation: landscape) and (max-height: 540px) { .zoom { grid-auto-flow: column; } }
+    /* room enough: every room and scene in sight, nothing to swipe */
+    @container (min-width: 900px) and (min-height: 541px) {
+      .dock { padding: 12px; gap: 10px; top: 12px; bottom: auto; }
+      .cards { display: grid; gap: 8px; border-radius: 0; }
+      .scenes { flex-wrap: wrap; }
+      .chips { flex-wrap: wrap; }
     }
     @keyframes rise { from { translate: 0 60px; opacity: 0; } }
     @keyframes slide { from { translate: 40px 0; opacity: 0; } }

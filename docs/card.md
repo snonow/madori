@@ -90,6 +90,8 @@ The wheel is `card/src/wheel.js`, one file with no import: another page can use 
 - **Zones** (yaml `rooms[].in`): a tap in the overview selects the whole room, a tap inside the selected room selects that zone (its own
   framing, tint and lights); the path goes back up.
 - **Tap a lamp dot** (or its chip): the same sheet for that lamp only; the path at the top goes back to its room (and zone).
+- **Any screen**: the card is laid out by its own size. A phone or a tablet held upright has the dock and the sheets across the bottom; a computer, a
+  tablet or a phone on its side has them beside the home, with every room and scene in sight. Keyboard: arrows turn, + and - zoom, Escape goes back.
 - **Tap a camera**: its stream. Tap outside the flat, press Escape, × or swipe the sheet down: back to the overview.
 - **Room cards** (in the dock, from two rooms with lamps): switch and brightness per room; the card takes the colour of its light.
 - **Whites**: Relax, Read, Concentrate and Energise set warmth and brightness in one tap. Scene buttons show the colours they give.
