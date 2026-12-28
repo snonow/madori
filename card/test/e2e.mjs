@@ -8,6 +8,7 @@ const { url, browser, close } = await start();
 let failed;
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }); // no flights: a tap lands where it was aimed
+  page.setDefaultNavigationTimeout(90000); // as long as the home itself gets below: without a GPU the first frame holds "load" back
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${url}?demo&noext`);
