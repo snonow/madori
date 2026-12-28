@@ -8,6 +8,7 @@ const { url, browser, close } = await start();
 let failed;
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce' }); // no flights: a tap lands where it was aimed
+  page.setDefaultNavigationTimeout(90000); // as long as the home itself gets below: without a GPU the first frame holds "load" back
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(`${url}?demo&noext`);
@@ -124,21 +125,39 @@ try {
   await fan.getByRole('switch', { checked: false }).waitFor();
   await page.keyboard.press('Escape');
 
-  // no gesture moves the camera (ADR 8): a drag, a wheel and a two-finger pinch on the 3D leave the same camera and the same frame
+  // a drag leaves the camera alone (ADR 8); the wheel and a two-finger pinch only come closer, looking at the same point
   // (a fixed time: the demo's motion sensor stays on, so the frame can only change by the camera)
   await page.goto(`${url}?demo&noext&time=2026-12-01T15:55Z`);
   await page.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
   await page.waitForTimeout(500);
-  const still = async () => ({ cam: await engine(() => JSON.stringify(window.madori.camera)), png: (await page.screenshot()).toString('base64') });
-  const before = await still();
+  const cam = () => engine(() => { const { position: p, target: t } = window.madori.camera; return { p, t, far: Math.hypot(...p.map((v, i) => v - t[i])) }; });
+  const before = await cam(), frame = (await page.screenshot()).toString('base64');
   await page.mouse.move(200, 120); await page.mouse.down(); await page.mouse.move(330, 260, { steps: 8 }); await page.mouse.up();
-  await page.mouse.wheel(0, -600);
-  const cdp = await page.context().newCDPSession(page), touch = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 195 - d, y: 200, id: 1 }, { x: 195 + d, y: 200, id: 2 }] });
-  await touch('touchStart', 20); for (const d of [40, 70, 100]) await touch('touchMove', d); await touch('touchEnd');
   await page.waitForTimeout(300);
-  const after = await still();
-  assert.equal(after.cam, before.cam, 'a gesture moved the camera');
-  assert.ok(after.png === before.png, 'a gesture changed the frame');
+  assert.deepEqual(await cam(), before, 'a drag moved the camera');
+  assert.ok((await page.screenshot()).toString('base64') === frame, 'a drag changed the frame');
+  await page.mouse.wheel(0, -60);
+  await page.waitForTimeout(300);
+  const wheeled = await cam();
+  const cdp = await page.context().newCDPSession(page), touch = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 195 - d, y: 200, id: 1 }, { x: 195 + d, y: 200, id: 2 }] });
+  await touch('touchStart', 40); for (const d of [44, 48, 52]) await touch('touchMove', d); await touch('touchEnd');
+  await page.waitForTimeout(300);
+  const pinched = await cam();
+  assert.ok(wheeled.far < before.far && pinched.far < wheeled.far, `the wheel and the pinch come closer: ${before.far}, ${wheeled.far}, ${pinched.far}`);
+  assert.deepEqual([wheeled.t, pinched.t], [before.t, before.t], 'zooming looked elsewhere');
+
+  // laid out by its own size: across the bottom on a phone, beside the home on a wide screen or a phone on its side; the keyboard works at once
+  for (const [width, height, side] of [[844, 390, true], [1180, 820, true], [820, 1180, false], [390, 844, false]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    const box = await page.getByRole('toolbar', { name: 'Home' }).boundingBox();
+    assert.equal(box.x > width * 0.4, side, `the dock at ${width}x${height}`);
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= width && box.y + box.height <= height, `the dock is whole at ${width}x${height}`);
+  }
+  const near = await cam();
+  await page.keyboard.press('-');
+  await page.waitForTimeout(300);
+  assert.ok((await cam()).far > near.far, 'the - key steps back');
   assert.deepEqual(errors, []);
 
   // security (docs/security-review.md): a lamp id from the glb is text, never markup (F2)
