@@ -255,6 +255,12 @@ try {
   assert.ok(where.x >= 0 && where.x + where.width <= 390 && where.y >= 0, `its name is on the screen (${JSON.stringify(where)})`);
   await tag.getByRole('button').click();
   assert.equal(await tag.count(), 0);
+  // with a model (?model=, a self-made Draco + WebP glb): the piece itself replaces the volume, and turns a quarter at a time
+  await trying.goto(`${url}?demo&noext&low=1&piece=250,200,70,80,75&name=Armchair&model=./test-piece.glb`);
+  await tag.getByRole('button', { name: 'Turn' }).click({ timeout: 90000 });
+  if (process.env.SHOT) await trying.screenshot({ path: process.env.SHOT });
+  await tag.getByRole('button', { name: 'Remove' }).click();
+  assert.equal(await tag.count(), 0);
   await trying.close();
 } catch (e) { failed = e; } finally { await close(); }
 if (failed) { console.error(failed); process.exit(1); }

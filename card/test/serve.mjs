@@ -5,15 +5,15 @@ import { extname, join, normalize } from 'node:path';
 import { chromium, webkit } from 'playwright-core';
 
 const root = new URL('../../app/dist/', import.meta.url).pathname;
-const glb = new URL('../../examples/sample-flat.glb', import.meta.url).pathname;
+const glb = new URL('../../examples/sample-flat.glb', import.meta.url).pathname, piece = new URL('../../examples/test-piece.glb', import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.glb': 'model/gltf-binary' };
 
 export async function start(engine = chromium) {
   const server = http.createServer(async (req, res) => {
     const p = new URL(req.url, 'http://x').pathname;
     try {
-      const file = p === '/sample-flat.glb' ? glb : join(root, normalize(p === '/' ? 'index.html' : p));
-      if (!file.startsWith(root) && file !== glb) throw new Error('outside root');
+      const file = p === '/sample-flat.glb' ? glb : p === '/test-piece.glb' ? piece : join(root, normalize(p === '/' ? 'index.html' : p));
+      if (!file.startsWith(root) && file !== glb && file !== piece) throw new Error('outside root');
       res.setHeader('content-type', types[extname(file)] ?? 'application/octet-stream').end(await readFile(file));
     } catch { res.statusCode = 404; res.end(); }
   }).listen(0, '127.0.0.1');

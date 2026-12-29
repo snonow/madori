@@ -18,7 +18,7 @@ view.addEventListener('madori-ready', (e) => {
   if (c) e.detail.flyTo({ position: c.slice(0, 3), target: c.slice(3) }, 0);
   else view.go(q.get('view'));
   const piece = pieceOf(q.get('piece'));
-  if (piece) tryPiece(e.detail, piece, q.get('name'));
+  if (piece) tryPiece(e.detail, piece, q.get('name'), samePath(q.get('model')));
   if (q.has('debug')) { debugPanel(e.detail); window.madoriDebug = debugPanel; }
   window.madori = e.detail;
   view.tabIndex = -1; view.focus({ preventScroll: true }); // the keyboard works at once (arrows, +, -, Escape)
@@ -27,14 +27,21 @@ view.addEventListener('madori-ready', (e) => {
   window.madoriReady = true;
 });
 
-// ?piece=x,y,w,d,h[,z]&name=: the volume a piece of furniture would take (docs/card.md), named, with a button to take it away.
-function tryPiece(viewer, { at, size }, name) {
-  const piece = viewer.addPiece({ at, size }), [w, d, h] = size, cm = (v) => Math.round(v);
+// ?piece=x,y,w,d,h[,z]&name=[&model=]: the volume a piece of furniture would take (docs/card.md), named, with a button to take it away;
+// model, a glb of this page's site: the piece itself in that volume, with a button to turn it (which way a model faces is not known).
+function tryPiece(viewer, { at, size }, name, model) {
+  const piece = viewer.addPiece({ at, size, model }), [w, d, h] = size, cm = (v) => Math.round(v), fr = document.documentElement.lang === 'fr' || navigator.language.startsWith('fr');
   const tag = Object.assign(document.createElement('div'), { className: 'piece' }), off = Object.assign(document.createElement('button'), { type: 'button', textContent: '×' });
-  off.setAttribute('aria-label', document.documentElement.lang === 'fr' || navigator.language.startsWith('fr') ? 'Enlever' : 'Remove');
+  off.setAttribute('aria-label', fr ? 'Enlever' : 'Remove');
   tag.append(`${name ? `${name.slice(0, 60)} · ` : ''}${cm(Math.max(w, d))} × ${cm(Math.min(w, d))}${h > 3 ? ` × ${cm(h)}` : ''} cm`, off);
   document.body.append(tag);
   off.onclick = () => { piece.dispose(); tag.remove(); };
+  piece.loaded.then((ok) => {
+    if (!ok || !tag.isConnected) return;
+    const turn = Object.assign(document.createElement('button'), { type: 'button', textContent: '↻', onclick: () => piece.turn() });
+    turn.setAttribute('aria-label', fr ? 'Tourner' : 'Turn');
+    off.before(turn);
+  });
   viewer.focus([at[0] - w / 2 - 110, at[1] - d / 2 - 110, w + 220, d + 220], { insets: { top: 90, bottom: 190 }, ms: 0 });
 }
 

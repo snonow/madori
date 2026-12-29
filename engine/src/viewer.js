@@ -4,17 +4,19 @@
 // Render on demand only. Coordinates in this API are the yaml's: cm, x right, y forward, z up.
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {EffectComposer, RenderPass, EffectPass, VignetteEffect, SMAAEffect, ToneMappingEffect, ToneMappingMode, BrightnessContrastEffect, HueSaturationEffect} from 'postprocessing';
 import {N8AOPostPass} from 'n8ao';
 import {sunPosition} from '../../exterior/sun.js';
-import {smoothstep, frame, isCut, cutHeight, mood, governor, stepDown, zoomed, ZOOM} from './util.js';
+import {smoothstep, frame, isCut, cutHeight, mood, governor, stepDown, zoomed, ZOOM, fitPiece} from './util.js';
 
 const GRADE = new THREE.Color(1, 0.99, 0.955); // a touch warm, applied to every light (ADR 7)
 const CONTACT = 0.5; // low quality has no screen-space occlusion: the baked one deepens the contact shadows instead, by this much
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
 const LAMP_TINT = 0.55; // share of a lamp's colour kept (the rest is white): 2700 K reads warm without turning the matte palette orange
 // yaml (x, y, z) cm <-> three (x, z, -y) m
+let dracoLoader; // one for every piece model, made the first time one is asked for (its decoder files are fetched then)
 const toThree = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
 const fromThree = p => [p.x * 100, -p.z * 100, p.y * 100];
 const UP = new THREE.Vector3(0, 1, 0);
@@ -617,7 +619,7 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       areas.add(mesh); draw();
       return {set(active) {mat.opacity = active ? 0.8 : 0.35; draw();}};
     },
-    addPiece({at: [x, y, z = 0], size: [w, d, h], color = '#8555e7'}) { // the room a piece of furniture would take: a see-through volume with its edges, standing at `at` (cm, centre)
+    addPiece({at: [x, y, z = 0], size: [w, d, h], color = '#8555e7', model, draco = './draco/'}) { // the room a piece of furniture would take: a see-through volume with its edges, standing at `at` (cm, centre)
       const box = new THREE.BoxGeometry(w / 100, h / 100, d / 100), lines = new THREE.EdgesGeometry(box);
       const face = new THREE.MeshBasicMaterial({color, transparent: true, opacity: 0.4, depthWrite: false, fog: false});
       const edge = new THREE.LineBasicMaterial({color: '#ffffff', fog: false});
@@ -625,7 +627,30 @@ gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, smoothstep(${(fade + 4).toFix
       for (const n of group.children) n.userData.treatAsOpaque = true; // as the floor tint
       group.position.copy(toThree([x, y, flat.min.y * 100 + z + h / 2 + 0.5]));
       scene.add(group); draw();
-      return {dispose() {scene.remove(group); for (const o of [box, lines, face, edge]) o.dispose(); draw();}};
+      // model: a glb of the piece itself (Draco and WebP welcome) replaces the volume once loaded, standing in it; the volume stays if it fails
+      let pivot = null, turn = 0, gone = false, fit = () => {};
+      const loaded = !model ? Promise.resolve(false) : new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+        .setDRACOLoader(dracoLoader ??= new DRACOLoader().setDecoderPath(draco)).loadAsync(model).then(g => {
+          if (gone) return false;
+          const inner = g.scene, b = new THREE.Box3().setFromObject(inner), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+          inner.position.set(-c.x, -b.min.y, -c.z); // its footprint's centre on the floor
+          inner.traverse(o => { if (o.material) Object.assign(o.material, {envMap: env, envMapIntensity: m.env.gain * EXPO, fog: false}); });
+          pivot = new THREE.Group().add(inner);
+          pivot.position.copy(toThree([x, y, flat.min.y * 100 + z]));
+          fit = () => { const f = fitPiece([s.x, s.z], [w, d], turn); pivot.rotation.y = f.angle; pivot.scale.setScalar(f.scale); draw(); };
+          scene.remove(group); scene.add(pivot); fit();
+          return true;
+        }, e => { console.warn('piece model', e); return false; });
+      return {
+        loaded, // Promise<boolean>: the model stands in the flat
+        turn() { turn++; fit(); }, // a quarter turn: which way a model faces is not known
+        dispose() {
+          gone = true; scene.remove(group, ...(pivot ? [pivot] : []));
+          for (const o of [box, lines, face, edge]) o.dispose();
+          pivot?.traverse(o => { o.geometry?.dispose(); for (const v of Object.values(o.material ?? {})) v?.isTexture && v !== env && v.dispose(); o.material?.dispose(); });
+          draw();
+        },
+      };
     },
     addFan({at, height = 90, face = 0}) { // a bladeless fan on the floor, drawn here (not baked): base, filter, loop; face = degrees from -y towards +x
       const h = height / 100, base = h * 0.36, loop = h - base;
