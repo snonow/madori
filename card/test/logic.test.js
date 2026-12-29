@@ -198,3 +198,16 @@ test('every field the view shows or hides on is reactive (the ask bubble stayed 
   for (const f of shown) assert.match(props, new RegExp(`\\b${f}: \\{ state: true \\}`), f);
 });
 
+
+import { fitPiece } from '../../engine/src/util.js';
+test('fitPiece lays a model along its place, turns it on request, fits units', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} vs ${b}`);
+  let f = fitPiece([0.8, 0.6], [80, 60]); // already along: as it is
+  near(f.angle, 0); near(f.scale, 1);
+  f = fitPiece([0.6, 0.8], [80, 60]); // long side across: a quarter turn
+  near(f.angle, Math.PI / 2); near(f.scale, 1);
+  f = fitPiece([0.8, 0.6], [80, 60], 2); // the owner turns it to face the room
+  near(f.angle, Math.PI); near(f.scale, 1);
+  near(fitPiece([80, 60], [80, 60]).scale, 0.01); // a model in centimetres
+  near(fitPiece([1, 0.5], [80, 60]).scale, 0.8); // too long: shrinks whole, never stretched
+});

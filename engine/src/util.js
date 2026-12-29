@@ -83,3 +83,13 @@ export function stepDown({post, dpr}) {
   if (dpr > 0.75) return {post, dpr: 0.75};
   return null;
 }
+
+/**
+ * How a furniture model stands in its place: `model` [x, z] is its footprint (m, glTF axes), `place` [w, d] the place's (cm, plan x and y).
+ * Its longer side goes along the place's longer one, then `turn` more quarter turns (which way a model faces is unknown); it is scaled,
+ * proportions kept, to fit the place (a model in other units still fits). Returns {angle: radians about the up axis, scale}.
+ */
+export function fitPiece([mx, mz], [w, d], turn = 0) {
+  const q = ((mx >= mz) === (w >= d) ? 0 : 1) + turn, [fx, fz] = q % 2 ? [mz, mx] : [mx, mz];
+  return {angle: q * Math.PI / 2, scale: Math.min(w / 100 / fx, d / 100 / fz)};
+}

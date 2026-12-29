@@ -119,7 +119,7 @@ The e2e test runs the lab page under this policy as a `<meta>` CSP. The lab page
 ## Standalone lab page
 
 `npm run build:app` in `card/` writes one file, `app/dist/index.html`. Next to a `sample-flat.glb` it runs the demo
-(`?demo`, also the default). Query parameters: `?view=Name` (`Overview` or a room name), `?cam=x,y,z,tx,ty,tz` (cm), `?time=<ISO>` (fixed sun), `?piece=x,y,w,d,h[,z]&name=` (cm, plan axes: the volume a piece of furniture would take, centred on x, y, named), `?noext`, `?intro`, `?place` (pick your flat on the block, see [exterior.md](exterior.md#picking-your-flat-on-the-block)), `?debug` (raw light panel),
+(`?demo`, also the default). Query parameters: `?view=Name` (`Overview` or a room name), `?cam=x,y,z,tx,ty,tz` (cm), `?time=<ISO>` (fixed sun), `?piece=x,y,w,d,h[,z]&name=[&model=]` (cm, plan axes: the volume a piece of furniture would take, centred on x, y, named; `model`, a glb of the same site, Draco and WebP allowed, shows the piece itself in that volume, its long side along the volume's, with a button to turn it; the Draco decoder is `draco/` next to the page), `?noext`, `?intro`, `?place` (pick your flat on the block, see [exterior.md](exterior.md#picking-your-flat-on-the-block)), `?debug` (raw light panel),
 `?glb=<path>` (a same-origin relative path only; anything else is ignored), `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
 
 `?hass=<url>` connects to a Home Assistant over its OAuth login; the page then needs a `madori.json` next to it
