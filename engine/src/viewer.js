@@ -16,6 +16,7 @@ const CONTACT = 0.5; // low quality has no screen-space occlusion: the baked one
 const EXPO = 0.7; // three's AgX runs brighter than Blender's at equal exposure
 const LAMP_TINT = 0.55; // share of a lamp's colour kept (the rest is white): 2700 K reads warm without turning the matte palette orange
 // yaml (x, y, z) cm <-> three (x, z, -y) m
+/*! Meshopt decoder (C) 2016-2022 Arseny Kapoulkine, MIT. All bundled licences: https://github.com/snonow/madori/blob/main/THIRD_PARTY.md */
 let dracoLoader; // one for every piece model, made the first time one is asked for (its decoder files are fetched then)
 const toThree = p => new THREE.Vector3(p[0], p[2], -p[1]).divideScalar(100);
 const fromThree = p => [p.x * 100, -p.z * 100, p.y * 100];

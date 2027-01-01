@@ -15,7 +15,7 @@ layout checks, for example `MADORI_SIZE=256 MADORI_SAMPLES=4`.
 |---|---|
 | Blender **4.5** | `blender` on `PATH`. Developed and run on 4.5 LTS (4.5.17). Other versions are untested. |
 | `uv` | Runs the script and installs `pyyaml` from the inline script header. |
-| Node | The pack step runs `npx --yes @gltf-transform/cli`, which downloads it on first use. |
+| Node | The pack step runs `npx --yes @gltf-transform/cli@4.5.1`, which downloads it on first use. |
 | Network | The first bake downloads the CC0 models it uses from Poly Haven (below). |
 
 Pipeline: Blender builds the geometry with flat palette colours (style A, no image textures) and bakes one diffuse light map

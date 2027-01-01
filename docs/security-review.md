@@ -24,7 +24,7 @@ Nothing here is a claim of a third-party audit. "Not verified" marks what was on
 | F2 | Fixed. `app/debug.js` builds DOM nodes with `textContent` (no `innerHTML`); `?glb=` and `?ext=` accept a same-origin relative path only (`samePath` in `card/src/logic.js`). Tests: `logic.test.js` (samePath), e2e (a lamp id `<img onerror>` stays text; no request to a cross-origin glb). |
 | F3 | Fixed. `?hass=` shows the address and a "Connect to <host>" button; nothing is followed or stored on load. The address is stored after the login came back (`auth.data.hassUrl`). Only http(s) origins are accepted (`hassOrigin`). Tests: `logic.test.js`, e2e (no navigation, no request to that host, `localStorage` empty). |
 | F4 | Open (accepted: inline style on the lamp dots). |
-| F5 | Open (bake side, not in this branch). |
+| F5 | Partly fixed: the bake pins `pyyaml` and `@gltf-transform/cli`. Open: the exterior scripts and the checksums of the CC0 assets. |
 | F6 | Fixed. `hacs/action@22.5.0`. |
 
 No secret in history, no known vulnerable dependency, no `unsafeHTML`, no `eval` or `new Function` in the project's own code.
@@ -45,7 +45,7 @@ Versions in use: `three` 0.170.0, `lit` 3.3.3, `home-assistant-js-websocket` 9.9
 - [x] Python (uv inline script dependencies, no lock file): the union of the `bake/madori_bake.py` and
   `exterior/build.py` / `exterior/fetch.py` headers (`pyyaml numpy shapely trimesh mapbox-earcut tifffile pillow pyproj
   scipy networkx requests`) was checked with `uvx pip-audit -r <list>`: "No known vulnerabilities found". This audits the
-  versions resolved on the day, not a fixed set, because nothing pins them (F5).
+  versions resolved on the day, not a fixed set, because the exterior scripts pin nothing (F5).
 
 ## 2. Card CSP
 
@@ -71,7 +71,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 - [x] **The card stores no token.** `card/src/madori-card.js` gets `hass` from Lovelace and passes `hass.connection` to
   `haSource({connection})` (`sources/ha.js`). No `localStorage`, `sessionStorage`, cookie or IndexedDB use in `card/src`, `engine/src`, `sources/*.js`
   (`grep` for `localStorage|sessionStorage|document.cookie|indexedDB` over those folders finds nothing; the lab page `app/` is covered below).
-- [x] **The lab page uses the standard Home Assistant OAuth flow.** `sources/ha.js:25` calls
+- [x] **The lab page uses the standard Home Assistant OAuth flow.** `sources/ha.js` calls
   `getAuth` from `home-assistant-js-websocket` 9.9.0: authorization code with PKCE, `redirect_uri` is the page
   itself, the `client_id` is derived from the page origin by the library. For an address from `?hass=` or typed in, no
   `saveTokens`/`loadTokens` is given: the tokens stay in memory. **For the address `madori.json` itself names**, they are kept in
@@ -81,7 +81,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
   - `localStorage["madori.hass"]` = the Home Assistant address (`app/main.js:50`). Not a secret.
   - `sessionStorage` keys from the library, holding the OAuth state nonce for the redirect round trip (`auth.js`, removed after use).
   - `localStorage["madori.tokens"]`, only for a `madori.json` with `hass` (above).
-- [ ] **The address comes from the URL: F3.** `app/main.js:30` reads `?hass=` before `localStorage`, `:50` stores it,
+- [x] **Fixed since (status table above): the address came from the URL, F3.** As found: `app/main.js:30` reads `?hass=` before `localStorage`, `:50` stores it,
   `sources/ha.js:25` redirects the browser to `<address>/auth/authorize`. A link to the lab page with `?hass=https://attacker.example`
   sends the visitor to that host's login page, and the address is remembered for the next visit. The library checks
   `state` and the issuing host, so tokens are not leaked to the lab page, but the lab page becomes a redirector, and on the public demo
@@ -95,7 +95,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
   and toast text are all interpolated as text or attribute values in `card/src/madori-view.js`. The only value put in a `style`
   attribute is a colour built by `rgbCss` from numbers (`Math.round(v * 255)`), which cannot carry markup.
 - [x] **Entity attributes from Home Assistant** reach rendering only as numbers: `brightness`, `color_temp_kelvin`, `rgb_color`, `hs_color` in `sources/core.js`.
-- [ ] **Not clean in the lab page, F2.** `app/debug.js:9` builds a panel with `innerHTML` from the lamp ids (`w.id`) found
+- [x] **Fixed since (status table above): not clean in the lab page, F2.** As found: `app/debug.js:9` builds a panel with `innerHTML` from the lamp ids (`w.id`) found
   in the glb. The glb URL can be set with `?glb=` (`app/main.js:41`), and `?debug` turns the panel on, so a link
   `...?debug&glb=https://host/x.glb` loads a glb whose lamp id contains markup. The host must allow cross-origin reads. Read from the code, not exploited.
   Fix: build the row with `textContent` (the id is only a label), or drop `?glb=` for non-same-origin URLs.
@@ -104,15 +104,15 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 ## 5. Supply chain
 
 - [x] Lock files committed for `card`, `engine`, `sources`; CI uses `npm ci`.
-- [x] GitHub Actions are pinned by major version (`actions/checkout@v4`, `setup-node@v4`, `upload-artifact@v4`,
-  `softprops/action-gh-release@v2`; the new workflows use `codeql-action@v3`, `upload-pages-artifact@v3`, `deploy-pages@v4`).
+- [x] GitHub Actions are pinned by major version (`actions/checkout@v4`, `setup-node@v4`, `upload-artifact@v4`;
+  the new workflows use `codeql-action@v3`, `upload-pages-artifact@v3`, `deploy-pages@v4`).
   Pinning to a commit SHA would be stricter; Dependabot is configured for `github-actions` and `npm`.
-- [ ] `hacs/action@main` (`.github/workflows/hacs.yml:11`) follows a branch: F6. It is what HACS documents; accepted, low.
+- [x] `hacs/action` and `softprops/action-gh-release` are pinned to a commit (F6).
 - [x] **Fixed here**: `ci.yml` and `hacs.yml` had no `permissions:`; both now have `contents: read`. `release.yml` keeps `contents: write` (it publishes assets); the Pages workflow has `pages: write` and `id-token: write` only for the deploy.
 - [ ] F5. The Python side has no lock file: dependencies are inline `# /// script` lists without versions
   (`exterior/build.py:1-4`, `exterior/fetch.py:1-4`). The bake is pinned since v0.1.0: `pyyaml~=6.0` and `@gltf-transform/cli@4.5.1`
   (its own dependencies still resolve at bake time). The bake also downloads textures and models from
-  `api.polyhaven.com` without a checksum (`bake/madori_bake.py:44,70`). All of this runs on the maintainer's or a user's machine, not in the card.
+  `api.polyhaven.com` without a checksum (`fetch_model` in `bake/madori_bake.py`). All of this runs on the maintainer's or a user's machine, not in the card.
   Fix: pinned ranges for the exterior scripts, record hashes of the CC0 assets.
 
 ## 6. Secrets in history
@@ -125,7 +125,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 ## Open items for sign-off
 
 1. F1: done, the KTX2 transcoder path is gone (MD-S4-02).
-2. Fix F2 and F3 in `app/` (owned by the engine/card/app work).
+2. F2 and F3: done.
 3. Bake tools pinned for the first release; the exterior scripts and the CC0 hashes stay open (F5, low).
 
 ## token.json (optional)

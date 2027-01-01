@@ -1,6 +1,6 @@
 # Third-party software
 
-`madori-card.js`, `madori-lab.html` and the demo page contain these libraries. Madori itself is MIT ([LICENSE](LICENSE)).
+`madori-card.js`, `madori-lab.html` and the demo page contain these libraries. Madori itself is MIT ([LICENSE](https://github.com/snonow/madori/blob/main/LICENSE)).
 
 | Library | Licence |
 |---|---|
@@ -40,7 +40,7 @@ THE SOFTWARE.
 
 ## Meshopt decoder (meshoptimizer, shipped with three)
 
-Copyright (C) 2016-2022, by Arseny Kapoulkine. Same MIT text as three.js below.
+Copyright (C) 2016-2022, by Arseny Kapoulkine. Same MIT text as three above.
 
 ## Draco decoder (google/draco, shipped with three; lab page only, in `draco/`)
 
