@@ -17,14 +17,14 @@ Turn a lamp on and the room lights up. No GPU server, no streaming.
 - Style A: a clean matte "clay" dollhouse seen from above, near walls cut down to 1 m, a sky that follows the sun and a dark
   night style after sunset where the lamps carry the scene. Real material colours (set in the YAML)
   with a cheap procedural wood, tile and fabric detail, under a soft grade.
-- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically. The sample is a 1.3 MB glb.
+- Runs on phones: a low quality mode (no post-processing, half-size light maps) is picked automatically. The sample is a 1.5 MB glb.
 - The card reuses the Home Assistant connection it is given. It never asks for, receives or stores a token.
 - Optional 3D surroundings from open data ([exterior](docs/exterior.md)).
 
 ## Quick start
 
 1. In HACS, open the menu, **Custom repositories**, add `https://github.com/snonow/madori` as type **Dashboard**,
-   then install **Madori**. HACS installs `madori-card.js` from a GitHub release, so this works from the first `v*` tag.
+   then install **Madori**. HACS installs `madori-card.js` from the latest GitHub release.
 2. Bake your home ([below](#describe-your-flat-in-yaml)) and copy the `.glb` to `/config/www/home.glb`
    (served as `/local/home.glb`).
 3. Add the card:
@@ -104,7 +104,7 @@ Decisions are recorded in [docs/adr](docs/adr/).
 - `climate`, `cover`, `media_player` and `vacuum` are not drawn yet.
 - The bake needs an NVIDIA CUDA GPU for a practical bake time; no Metal, HIP or OptiX path.
 - Importing from Sweet Home 3D is planned, not implemented ([docs/sweet-home-3d.md](docs/sweet-home-3d.md)).
-- No release yet: the first `v0.1.0` tag makes the card installable from HACS.
+- Cameras (icon, field of view, stream) are tested on a mock only, never on a real camera.
 
 Security: see [SECURITY.md](SECURITY.md) and the [review checklist](docs/security-review.md). Contributing:
-[CONTRIBUTING.md](CONTRIBUTING.md). MIT licence.
+[CONTRIBUTING.md](CONTRIBUTING.md). MIT licence; the bundled libraries keep theirs: [THIRD_PARTY.md](THIRD_PARTY.md).

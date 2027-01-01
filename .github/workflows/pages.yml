@@ -22,7 +22,7 @@ jobs:
         working-directory: engine
       - run: npm ci && npm run build:app
         working-directory: card
-      - run: cp examples/sample-flat.glb app/dist/
+      - run: cp examples/sample-flat.glb THIRD_PARTY.md app/dist/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: app/dist

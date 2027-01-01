@@ -23,3 +23,4 @@ jobs:
             card/dist/madori-card.js
             madori-lab.html
             examples/sample-flat.glb
+            THIRD_PARTY.md

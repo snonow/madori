@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["pyyaml"]
+# dependencies = ["pyyaml~=6.0"]
 # ///
 """uv run bake/madori_bake.py examples/sample-flat.yaml out/   ->  out/<name>.glb (+ maps, reference render).
 
@@ -160,7 +160,7 @@ def pack(out, name, maps):
     import struct
     import subprocess
     glb = out / f"{name}.glb"
-    subprocess.run(["npx", "--yes", "@gltf-transform/cli", "meshopt", str(out / "raw.glb"), str(glb), "--quantize-texcoord", "14"], check=True)
+    subprocess.run(["npx", "--yes", "@gltf-transform/cli@4.5.1", "meshopt", str(out / "raw.glb"), str(glb), "--quantize-texcoord", "14"], check=True)
     (out / "raw.glb").unlink()
     b = glb.read_bytes()
     jl = struct.unpack("<I", b[12:16])[0]
