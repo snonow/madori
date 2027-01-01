@@ -1,0 +1,26 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  assets:  # HACS reads madori-card.js from the release; the lab page and the demo glb ride along
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: engine
+      - run: npm ci && npm run build && npm run build:app
+        working-directory: card
+      - run: cp app/dist/index.html madori-lab.html
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          files: |
+            card/dist/madori-card.js
+            madori-lab.html
+            examples/sample-flat.glb
+            THIRD_PARTY.md

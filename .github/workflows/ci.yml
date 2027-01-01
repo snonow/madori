@@ -1,0 +1,65 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run yamllint -d relaxed examples
+      - run: python3 -m py_compile bake/madori_bake.py && python3 bake/test_bake.py
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cd sources && npm ci && npm test
+  card:  # the card and the lab page bundle ../engine, so this job builds the engine too
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: engine
+      - run: npm ci && npm run build && npm test
+        working-directory: card
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+        working-directory: card
+      - run: npm run test:e2e
+        working-directory: card
+      - run: npm run test:visual  # 3 fixed views on SwiftShader against card/test/ref
+        working-directory: card
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff
+          path: card/test/out
+          if-no-files-found: ignore
+  webkit:  # Safari engine: the standalone page in Playwright WebKit, desktop and iPhone profile (card/test/webkit.mjs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: engine
+      - run: npm ci && npx playwright-core install --with-deps webkit
+        working-directory: card
+      - run: npm run test:webkit
+        working-directory: card
+  exterior:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m py_compile exterior/fetch.py exterior/build.py
+      - run: pipx run ruff check --select E9,F exterior
+      - run: node --test exterior/sun.test.js
