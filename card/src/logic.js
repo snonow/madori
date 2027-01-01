@@ -69,7 +69,7 @@ export const rgbCss = (rgb = [1, 1, 1]) => `rgb(${rgb.map((v) => Math.round(v * 
 export const flightMs = (reduced, ms = 900) => (reduced ? 0 : ms);
 
 /** A url taken from the page address may only be a same-origin relative path: no scheme, no `//host`, no backslash. Anything else gives `fallback`. */
-export const samePath = (value, fallback) => (value && !/^([a-z][a-z0-9+.-]*:|[/\\]{2}|\\)/i.test(value.trim()) ? value : fallback);
+export const samePath = (value, fallback) => (value && typeof value === 'string' && !/[\x00-\x1f]|^\s*([a-z][a-z0-9+.-]*:|[/\\]{2}|\\)/i.test(value) ? value : fallback);
 
 /** A Home Assistant address from the page address: its http(s) origin, or null when it is not one. */
 export function hassOrigin(value) {
