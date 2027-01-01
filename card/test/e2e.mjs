@@ -2,6 +2,7 @@
 // scene, the camera sheet, no gesture moving the camera; then the security checks.
 // Run under: flock /tmp/madori-browser.lock npm run test:e2e   (CHROME_PATH optional)
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { start } from './serve.mjs';
 
 const { url, browser, close } = await start();
@@ -244,6 +245,21 @@ try {
   await home.reload();
   await home.locator('#poster.last').waitFor({ timeout: 2000 });
   await home.locator('#poster').waitFor({ state: 'detached', timeout: 90000 });
+  // variants of the same home: a list, its choice in the address, its glb loaded; a path of another site is never offered
+  await home.unroute('**/sample-flat.glb');
+  await home.route('**/other.glb', async (r) => r.fulfill({ contentType: 'model/gltf-binary', body: await readFile(new URL('../../examples/sample-flat.glb', import.meta.url)) }));
+  await home.route('**/madori.json', (r) => r.fulfill({ json: { hass: origin, glb: './sample-flat.glb', bindings: {}, variants: { Today: './sample-flat.glb', 'Open island': './other.glb', Elsewhere: 'https://example.com/x.glb' } } }));
+  await home.reload();
+  const versions = home.getByRole('combobox', { name: 'Version of the home' });
+  await versions.waitFor({ timeout: 90000 });
+  assert.deepEqual(await versions.locator('option').allTextContents(), ['Today', 'Open island']);
+  assert.equal(await versions.inputValue(), 'Today');
+  const other = home.waitForRequest('**/other.glb', { timeout: 90000 });
+  await versions.selectOption('Open island');
+  await other;
+  await home.waitForFunction(() => window.madoriReady, null, { timeout: 90000 });
+  assert.equal(new URL(home.url()).searchParams.get('variant'), 'Open island');
+  assert.equal(await versions.inputValue(), 'Open island');
   await home.close();
 
   // a piece of furniture to try (?piece=): its volume stands in the flat under its name, and goes away

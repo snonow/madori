@@ -54,7 +54,21 @@ addEventListener('visibilitychange', () => {
   off();
 });
 
+// madori.json {"variants": {"Today": "./home.glb", "Open island": "./island.glb"}}: other bakes of the same home (a layout to compare), picked from a
+// list; ?variant=<name> links to one. Each is a page load: nothing of the last one stays in memory on a phone.
+function variants(config) {
+  const all = Object.entries(config.variants ?? {}).filter(([, glb]) => samePath(glb));
+  if (all.length < 2) return;
+  const now = all.find(([name]) => name === q.get('variant')) ?? all.find(([, glb]) => glb === config.glb) ?? all[0];
+  config.glb = now[1];
+  const pick = Object.assign(document.createElement('select'), { className: 'variants', ariaLabel: config.lang === 'fr' ? 'Version de la maison' : 'Version of the home' });
+  pick.append(...all.map(([name]) => new Option(name, name, false, name === now[0])));
+  pick.onchange = () => { const u = new URL(location); u.searchParams.set('variant', pick.value); location.assign(u); };
+  document.body.append(pick);
+}
+
 function mount(config, source, assetUrl) {
+  variants(config);
   config.bindings = normalizeBindings(config.bindings);
   Object.assign(config, { place: q.has('place'), intro: q.has('intro') || config.intro });
   if (!q.has('demo')) try { const { day, ...kept } = JSON.parse(localStorage.getItem('madori.quality')) ?? {}; if (Date.now() - day < 7 * 86400e3) config.quality = { ...kept, ...config.quality }; } catch {}
