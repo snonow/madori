@@ -8,7 +8,7 @@
     "test": "node --test --test-timeout=20000 test/*.test.js"
   },
   "dependencies": {
-    "home-assistant-js-websocket": "^9.9.0"
+    "home-assistant-js-websocket": "^9.11.0"
   },
   "devDependencies": {
     "ws": "^8.23.1"
