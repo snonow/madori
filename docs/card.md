@@ -123,5 +123,6 @@ The e2e test runs the lab page under this policy as a `<meta>` CSP. The lab page
 `?glb=<path>` (a same-origin relative path only; anything else is ignored), `?low=0|1`, `?post=0|1`, `?dpr=<n>`.
 
 `?hass=<url>` connects to a Home Assistant over its OAuth login; the page then needs a `madori.json` next to it
-(`{glb, lang, bindings, scenes, views, exterior}`). An address in the link is only shown with a "Connect to <host>" button, never followed on its own;
+(`{glb, lang, bindings, scenes, views, exterior, variants}`; `variants`, `{name: glb}`, lists the bakes of the same home to choose from, the one in `glb` included,
+and `?variant=<name>` links to one). An address in the link is only shown with a "Connect to <host>" button, never followed on its own;
 it is remembered in `localStorage` (`madori.hass`) after the login worked, and a remembered address connects at once.
