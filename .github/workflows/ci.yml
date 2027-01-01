@@ -35,7 +35,7 @@ jobs:
       - run: npm run test:visual  # 3 fixed views on SwiftShader against card/test/ref
         working-directory: card
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-diff
           path: card/test/out
