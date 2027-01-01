@@ -14,7 +14,8 @@ views:                     # optional, merged over the views baked into the GLB
   Living: {position: [0, 5, 7], target: [0, 0, 0]}
 ```
 
-Standalone: `app/index.html?demo` (mock source) or `?hass=<url>` with a `madori.json` next to it (OAuth, no token stored).
+Standalone: `app/index.html?demo` (mock source) or `?hass=<url>` with a `madori.json` next to it (Home Assistant login; the tokens stay in memory, or in `localStorage` when `madori.json` itself names the Home Assistant:
+[security-review.md](../docs/security-review.md#token-handling)).
 Rooms come from the glb (the yaml's `rooms`): tap one to drive all its lights; tap a lamp dot for one lamp. See [docs/card.md](../docs/card.md).
 
 ## Exterior, intro and quality (optional)

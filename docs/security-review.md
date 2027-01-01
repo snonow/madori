@@ -12,7 +12,7 @@ Nothing here is a claim of a third-party audit. "Not verified" marks what was on
 | Medium | F2. Lab page: HTML injection through a lamp id from a glb chosen by URL (`?debug&glb=`). |
 | Medium | F3. Lab page: the Home Assistant address is taken from the URL, stored, and used as the OAuth redirect target. |
 | Low | F4. The card needs `style-src 'unsafe-inline'`. |
-| Low | F5. Bake and exterior dependencies are not pinned (no lock file, `npx --yes`). |
+| Low | F5. The exterior dependencies and the bake's CC0 downloads are not pinned (no lock file, no checksum). |
 | Low | F6. `hacs/action@main` is a branch, not a version. |
 | Fixed here | CI workflows had no `permissions:` block. |
 
@@ -110,10 +110,10 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 - [ ] `hacs/action@main` (`.github/workflows/hacs.yml:11`) follows a branch: F6. It is what HACS documents; accepted, low.
 - [x] **Fixed here**: `ci.yml` and `hacs.yml` had no `permissions:`; both now have `contents: read`. `release.yml` keeps `contents: write` (it publishes assets); the Pages workflow has `pages: write` and `id-token: write` only for the deploy.
 - [ ] F5. The Python side has no lock file: dependencies are inline `# /// script` lists without versions
-  (`bake/madori_bake.py:1-3`, `exterior/build.py:1-4`, `exterior/fetch.py:1-4`), and the bake runs `npx --yes @gltf-transform/cli` unpinned
-  (`bake/madori_bake.py:103`), downloading code at bake time. The bake also downloads textures and models from
+  (`exterior/build.py:1-4`, `exterior/fetch.py:1-4`). The bake is pinned since v0.1.0: `pyyaml~=6.0` and `@gltf-transform/cli@4.5.1`
+  (its own dependencies still resolve at bake time). The bake also downloads textures and models from
   `api.polyhaven.com` without a checksum (`bake/madori_bake.py:44,70`). All of this runs on the maintainer's or a user's machine, not in the card.
-  Fix: `uv lock` per script or pinned ranges, pin the gltf-transform version, record hashes of the CC0 assets.
+  Fix: pinned ranges for the exterior scripts, record hashes of the CC0 assets.
 
 ## 6. Secrets in history
 
@@ -126,7 +126,7 @@ the sample flat, headless Chromium (SwiftShader). The page counts as working whe
 
 1. F1: done, the KTX2 transcoder path is gone (MD-S4-02).
 2. Fix F2 and F3 in `app/` (owned by the engine/card/app work).
-3. Pin the bake tools (F5) before the first release.
+3. Bake tools pinned for the first release; the exterior scripts and the CC0 hashes stay open (F5, low).
 
 ## token.json (optional)
 
