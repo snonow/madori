@@ -42,6 +42,8 @@ test('normalizeBindings accepts shorthand', () => {
 test('samePath keeps same-origin relative paths only', () => {
   for (const ok of ['./a.glb', 'a.glb', '/lab/a.glb', 'dir/a.glb?x=1']) assert.equal(samePath(ok, 'F'), ok);
   for (const bad of ['https://evil.example/a.glb', 'http://x/a.glb', '//evil.example/a.glb', '\\\\evil\\a.glb', 'data:text/plain,x', 'blob:abc', 'javascript:alert(1)', ' https://x', '']) assert.equal(samePath(bad, 'F'), 'F', bad);
+  // the browser drops tabs and newlines anywhere, and control characters at the start, before it reads an address
+  for (const bad of ['/\t/evil.example/a.glb', '/\n/evil.example/a.glb', '\r//evil.example/a.glb', 'java\tscript:alert(1)', '\u0001//evil.example/a.glb', 7, {}]) assert.equal(samePath(bad, 'F'), 'F');
   assert.equal(samePath(null, 'F'), 'F');
 });
 
