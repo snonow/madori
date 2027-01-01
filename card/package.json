@@ -13,7 +13,7 @@
     "test:visual": "npm run build:app && node test/visual.mjs"
   },
   "dependencies": {
-    "home-assistant-js-websocket": "^9.9.0",
+    "home-assistant-js-websocket": "^9.11.0",
     "lit": "^3.3.0"
   },
   "devDependencies": {
